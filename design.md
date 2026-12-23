@@ -75,4 +75,37 @@ A reading combines both. If a plug supports only one, the reading contains just 
 #### Open questions
 
 - Which firmware and Third-Party Compatibility setting do our plugs have?
-- Why did discovery find no devices on 2026-12-23? Check that the plugs are powered on and on the same network as the PC. Passing IP addresses to `tapoprobe` skips discovery.
+- Does discovery find our plugs? Not testable until the first one arrives. Passing IP addresses to `tapoprobe` skips discovery.
+
+### M1: basic UI skeleton
+
+**Status:** working with simulated plugs. Real plugs are connected once M0 is confirmed.
+
+Run it with `go run ./cmd/tapo`. The `-interval` flag sets the time between readings (default 2s).
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `cmd/tapo` | Starts the app and connects the parts below. |
+| `internal/ui` | The main window, built with guie: totals above a sortable table with a row per plug. |
+| `internal/monitor` | Polls each plug independently and reports its latest status. |
+| `internal/sim` | Simulated plugs: steady, variable, switched off, and one that drops offline for 15s of every 45s. |
+
+`monitor.Device` is the interface between them. `plug.Client` and the simulated plugs both fit it, so switching to real plugs only changes `cmd/tapo`.
+
+Polling runs in the background. Updates reach the window through guie's `App.Do`, as widgets may only be used from the UI goroutine.
+
+#### Behaviour
+
+- An unreachable plug shows no live values and is left out of total power. Its last known energy totals stay visible and still count towards today's total.
+- A plug that rejects the login shows "Login rejected" and is not polled again.
+- Rows keep their place as readings change. Click a column header to sort again.
+
+guie is pinned to a commit on `main`, as the latest tag (v0.0.3) is 18 commits behind.
+
+#### Not included yet
+
+- Real plugs: entering credentials, and choosing or discovering plugs.
+- Reading history and charts.
+- Switching plugs on and off.

@@ -49,7 +49,7 @@ func Discover(ctx context.Context) ([]Found, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen for discovery replies: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	found := map[netip.Addr]Found{}
 	buf := make([]byte, 4096)

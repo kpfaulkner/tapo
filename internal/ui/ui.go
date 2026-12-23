@@ -1,0 +1,163 @@
+// Package ui is the main window: totals across all plugs above a table with a
+// row for each.
+package ui
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/kpfaulkner/guie/geom"
+	"github.com/kpfaulkner/guie/ui"
+
+	"github.com/kpfaulkner/tapo/internal/monitor"
+	"github.com/kpfaulkner/tapo/internal/plug"
+)
+
+const (
+	addrColumn = 1
+	noValue    = "-"
+)
+
+// View is the content of the main window. Like all widgets, it must only be used
+// from the UI goroutine.
+type View struct {
+	root   *ui.Container
+	power  *ui.Label
+	energy *ui.Label
+	online *ui.Label
+	table  *ui.Table
+
+	latest map[string]monitor.Status // by address
+}
+
+// NewView returns a view with a waiting row for each address. A non-empty note
+// is shown beside the title.
+func NewView(addrs []string, note string) *View {
+	v := &View{
+		power:  ui.NewLabel("", ui.LabelFont(ui.DefaultFont(32))),
+		energy: ui.NewLabel(""),
+		online: ui.NewLabel(""),
+		latest: map[string]monitor.Status{},
+	}
+
+	title := ui.NewContainer()
+	title.SetLayout(ui.HBox(12))
+	title.Add(ui.NewLabel("Total power"), ui.Weight(1))
+	title.Add(ui.NewLabel(note))
+
+	summary := ui.NewContainer()
+	summary.SetLayout(ui.HBox(24))
+	summary.Add(v.energy)
+	summary.Add(v.online)
+
+	v.table = ui.NewTable([]ui.Column{
+		{Title: "Name", Weight: 3, MinWidth: 120},
+		{Title: "Address", Weight: 3, MinWidth: 120},
+		{Title: "Power", Weight: 2, MinWidth: 80, Less: lessNumber},
+		{Title: "Voltage", Weight: 2, MinWidth: 80, Less: lessNumber},
+		{Title: "Current", Weight: 2, MinWidth: 80, Less: lessNumber},
+		{Title: "Today", Weight: 2, MinWidth: 95, Less: lessNumber},
+		{Title: "This month", Weight: 2, MinWidth: 95, Less: lessNumber},
+		{Title: "Status", Weight: 2, MinWidth: 100},
+	})
+	v.table.SetStriped(true)
+	v.table.SetHorizontalScroll(true)
+	for _, a := range addrs {
+		v.table.AddRow(noValue, a, noValue, noValue, noValue, noValue, noValue, "Connecting")
+	}
+
+	v.root = ui.NewContainer()
+	v.root.SetLayout(ui.VBox(10))
+	v.root.SetPadding(geom.UniformInsets(16))
+	v.root.Add(title)
+	v.root.Add(v.power)
+	v.root.Add(summary)
+	v.root.Add(v.table, ui.Weight(1))
+	v.updateSummary()
+	return v
+}
+
+// Widget returns the widget to show in the window.
+func (v *View) Widget() ui.Widget { return v.root }
+
+// Update shows a new status. The address must be one given to NewView.
+func (v *View) Update(s monitor.Status) {
+	v.latest[s.Addr] = s
+	// Sorting moves rows, so find this one by its address.
+	for i := range v.table.RowCount() {
+		if v.table.Row(i)[addrColumn] == s.Addr {
+			v.table.SetRow(i, cells(s)...)
+			break
+		}
+	}
+	v.updateSummary()
+}
+
+func (v *View) updateSummary() {
+	var watts float64
+	var todayWh, online int
+	for _, s := range v.latest {
+		if s.Err == nil {
+			online++
+			watts += s.Reading.PowerWatts()
+		}
+		// Energy already used still counts when a plug is unreachable.
+		if s.Reading.Usage != nil {
+			todayWh += s.Reading.Usage.TodayWh
+		}
+	}
+	v.power.SetText(formatWatts(watts))
+	v.energy.SetText("Today: " + formatEnergy(todayWh))
+	v.online.SetText(fmt.Sprintf("%d of %d plugs online", online, v.table.RowCount()))
+}
+
+// cells formats a table row. An unreachable plug keeps its energy totals but not
+// its live values, which would be out of date.
+func cells(s monitor.Status) []string {
+	name, power, volts, amps, today, month := noValue, noValue, noValue, noValue, noValue, noValue
+	if s.Info.Name != "" {
+		name = s.Info.Name
+	}
+	if u := s.Reading.Usage; u != nil {
+		today, month = formatEnergy(u.TodayWh), formatEnergy(u.MonthWh)
+	}
+	if s.Err == nil {
+		power = formatWatts(s.Reading.PowerWatts())
+		if m := s.Reading.Meter; m != nil {
+			volts = fmt.Sprintf("%.1f V", float64(m.VoltageMillivolts)/1000)
+			amps = fmt.Sprintf("%.2f A", float64(m.CurrentMilliamps)/1000)
+		}
+	}
+	return []string{name, s.Addr, power, volts, amps, today, month, statusText(s)}
+}
+
+func statusText(s monitor.Status) string {
+	switch {
+	case errors.Is(s.Err, plug.ErrAuthRejected):
+		return "Login rejected"
+	case s.Err != nil:
+		return "Unreachable"
+	case s.Info.On:
+		return "On"
+	}
+	return "Off"
+}
+
+func formatWatts(w float64) string { return fmt.Sprintf("%.1f W", w) }
+
+func formatEnergy(wh int) string { return fmt.Sprintf("%.2f kWh", float64(wh)/1000) }
+
+// lessNumber compares cells such as "12.5 W" by value. Cells without a number
+// sort first.
+func lessNumber(a, b string) bool { return leadingNumber(a) < leadingNumber(b) }
+
+func leadingNumber(s string) float64 {
+	number, _, _ := strings.Cut(s, " ")
+	f, err := strconv.ParseFloat(number, 64)
+	if err != nil {
+		return -1
+	}
+	return f
+}
