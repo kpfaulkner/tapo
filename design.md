@@ -19,6 +19,10 @@ M3. Allow generating of graphs:
 
 M4. Background service that records readings all the time, on an always-on machine, so history has no gaps while the app is closed. Until then, readings are only recorded while the app is running.
 M5. Allow saving of tapo credentials. Not super concerned about security but any secure local storage options will be appreciated.
+M6. Allow user to enter time ranges and prices. For example, might specify:
+   - between 00:00 and 05:00 the price per kWh is $0.027
+   - between 5:00 and 12:00 the price per kWh is $0.051
+   etc...  this way we can determine how much each device is costing us (and total)
 
 ## Milestone designs
 
@@ -184,13 +188,13 @@ One-minute rows are detailed enough for the shortest graph in M3 (an hour, so 60
 
 ### M3: graphs
 
-**Status:** designed, not started. Needs M2.
+**Status:** built and tested with simulated readings. Remaining checks need the real plugs.
 
 "Current" in the milestone means power now, in watts, not electrical current in amps.
 
 #### What is shown
 
-A Graphs tab beside the existing table, with two dropdowns: which plug (or all plugs), and the time range.
+A Graphs tab beside the existing table, with two dropdowns: the time range, and which plug (or all plugs). It needs a database, so with `-sim` it needs `-db` too.
 
 | Part | One plug | All plugs |
 | --- | --- | --- |
@@ -199,6 +203,15 @@ A Graphs tab beside the existing table, with two dropdowns: which plug (or all p
 | Energy graph | Bars of energy used (kWh) | Bars of combined energy (kWh) |
 
 The figures always show now, today and this month. The time range only changes the graphs.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/store` | Queries for average power and daily totals. |
+| `internal/graph` | Works out the points and bars for a time range. |
+| `internal/chart` | Draws line and bar charts. Knows nothing about plugs. |
+| `internal/ui` | The Graphs tab. |
 
 #### Time ranges
 
@@ -211,12 +224,12 @@ Each range ends now. Rows are grouped in the query to keep graphs readable and q
 | Last week (7 days) | 30 minutes | day |
 | Last month (30 days) | 2 hours | day |
 
-Hours and days on the graphs are in local time.
+Hours and days on the graphs are in local time. Bars are whole hours or days, except the last, so the last week is today and the 6 days before it.
 
 #### Calculations
 
 - **Combined power:** average each plug within a point first, then add the plugs together. Adding raw rows would be wrong when plugs have different numbers of rows.
-- **Energy per bar:** the increase in `today_wh` between readings. When it drops, the plug has started a new day, so the new value is the increase.
+- **Energy per bar:** the increase in `today_wh` between readings. When it drops, the plug has started a new day, so the new value is the increase. The same applies if the date changed during a gap of over 10 minutes, as the new day's total can already be higher.
 - **Energy used while the app was closed:** if `today_wh` shows it was used earlier the same day, it counts in the bar where recording resumed. Energy from before a midnight that the app missed can't be placed on a day, so it's left out of the bars.
 - **Small bars:** the plug counts whole Wh, so 5-minute bars are coarse for small loads. A 6 W load uses only 0.5 Wh in that time.
 
@@ -228,7 +241,7 @@ guie has no chart widget, but its `CanvasWidget` is meant for this and provides 
 - If only some plugs have data for a point, the combined line shows the sum of those plugs.
 - Hovering shows the time and value.
 - Colours follow the guie theme.
-- Queries run in the background and reach the window through `App.Do`. Graphs refresh once a minute, when new rows arrive.
+- Queries run in the background and reach the window through `App.Do`. Graphs refresh once a minute, when new rows arrive, but only while the tab is showing.
 
 #### Done when
 

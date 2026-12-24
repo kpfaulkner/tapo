@@ -206,3 +206,86 @@ func (s *Store) Minutes(ctx context.Context, mac string, from, to time.Time) ([]
 	}
 	return out, rows.Err()
 }
+
+// Devices returns every plug that has been recorded, ordered by name.
+func (s *Store) Devices(ctx context.Context) ([]Device, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT mac, name, model FROM device ORDER BY name COLLATE NOCASE, mac`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Device
+	for rows.Next() {
+		var d Device
+		if err := rows.Scan(&d.MAC, &d.Name, &d.Model); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// Power returns the average power in milliwatts for each step between two times,
+// keyed by the number of steps after from. Steps without readings are missing.
+// An empty mac adds up all plugs: each is averaged first, as they may have
+// different numbers of readings.
+func (s *Store) Power(ctx context.Context, mac string, from, to time.Time, step time.Duration) (map[int]float64, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT step, sum(power) FROM (
+			SELECT (minute - ?1) / ?2 AS step, avg(power_avg_mw) AS power
+			FROM device CROSS JOIN reading ON reading.device_id = device.id
+			WHERE (?3 = '' OR mac = ?3) AND minute >= ?1 AND minute < ?4
+			GROUP BY device.id, step)
+		GROUP BY step`, from.Unix(), int64(step/time.Second), mac, to.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int]float64{}
+	for rows.Next() {
+		var i int
+		var power float64
+		if err := rows.Scan(&i, &power); err != nil {
+			return nil, err
+		}
+		out[i] = power
+	}
+	return out, rows.Err()
+}
+
+// Total is a plug's own count of the energy it has used that day.
+type Total struct {
+	DeviceID int64
+	Minute   time.Time
+	TodayWh  int
+}
+
+// Totals calls fn with the daily totals recorded between two times, one plug
+// after another and oldest first. Each plug starts with its last total before
+// from, if there is one, so that the first increase can be worked out. An empty
+// mac means all plugs.
+func (s *Store) Totals(ctx context.Context, mac string, from, to time.Time, fn func(Total)) error {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT device.id, minute, today_wh
+		FROM device CROSS JOIN reading ON reading.device_id = device.id
+		WHERE (?1 = '' OR mac = ?1) AND today_wh IS NOT NULL AND minute < ?3
+			AND minute >= coalesce((
+				SELECT minute FROM reading AS earlier
+				WHERE earlier.device_id = device.id AND earlier.minute < ?2 AND earlier.today_wh IS NOT NULL
+				ORDER BY earlier.minute DESC LIMIT 1), ?2)
+		ORDER BY device.id, minute`, mac, from.Unix(), to.Unix())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var t Total
+		var minute int64
+		if err := rows.Scan(&t.DeviceID, &minute, &t.TodayWh); err != nil {
+			return err
+		}
+		t.Minute = time.Unix(minute, 0)
+		fn(t)
+	}
+	return rows.Err()
+}

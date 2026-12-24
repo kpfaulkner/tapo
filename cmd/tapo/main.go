@@ -24,6 +24,7 @@ import (
 	"github.com/kpfaulkner/guie/ui"
 
 	"github.com/kpfaulkner/tapo/internal/creds"
+	"github.com/kpfaulkner/tapo/internal/graph"
 	"github.com/kpfaulkner/tapo/internal/history"
 	"github.com/kpfaulkner/tapo/internal/monitor"
 	"github.com/kpfaulkner/tapo/internal/plug"
@@ -51,7 +52,7 @@ func main() {
 		targets, err = realTargets(flag.Args(), *wait)
 	}
 
-	app := ui.NewApp(ui.WithTitle("Tapo energy monitor"), ui.WithSize(960, 420))
+	app := ui.NewApp(ui.WithTitle("Tapo energy monitor"), ui.WithSize(960, 680))
 	// Ctrl+C closes the window, so that the last readings are saved.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -84,26 +85,36 @@ func start(ctx context.Context, app *ui.App, targets []monitor.Target, interval 
 		addrs[i] = t.Addr
 	}
 	view := tapoui.NewView(addrs, note)
-	app.SetContent(view.Widget())
 
 	// Without a database the live readings still work.
 	var db *store.Store
 	var recorder *history.Recorder
+	var source graph.Source
 	if record {
 		var err error
 		if db, err = openStore(dbPath); err != nil {
 			log.Print("not recording: ", err)
 			view.SetNote("Not recording: " + err.Error())
 		} else {
-			recorder = history.NewRecorder(db)
+			recorder, source = history.NewRecorder(db), db
 		}
 	}
+	graphs := tapoui.NewGraphs(app, source)
+
+	tabs := ui.NewTabContainer()
+	tabs.AddTab("Plugs", view.Widget())
+	tabs.AddTab("Graphs", graphs.Widget())
+	tabs.OnChange(func(i int) { graphs.SetActive(i == 1) })
+	app.SetContent(tabs)
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		monitor.Run(ctx, targets, interval, func(s monitor.Status) {
-			app.Do(func() { view.Update(s) })
+			app.Do(func() {
+				view.Update(s)
+				graphs.Update(s)
+			})
 			if recorder == nil {
 				return
 			}
@@ -113,7 +124,10 @@ func start(ctx context.Context, app *ui.App, targets []monitor.Target, interval 
 				log.Print("recording: ", err)
 				app.Do(func() { view.SetNote("Recording problem: " + err.Error()) })
 			case saved > 0:
-				app.Do(func() { view.SetNote(note) })
+				app.Do(func() {
+					view.SetNote(note)
+					graphs.Refresh()
+				})
 			}
 		})
 	}()

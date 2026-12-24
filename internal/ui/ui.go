@@ -1,5 +1,5 @@
-// Package ui is the main window: totals across all plugs above a table with a
-// row for each.
+// Package ui is the content of the main window: a tab with totals across all
+// plugs above a table with a row for each, and a tab with graphs.
 package ui
 
 import (
@@ -20,7 +20,9 @@ const (
 	noValue    = "-"
 )
 
-// View is the content of the main window. Like all widgets, it must only be used
+var padding = geom.UniformInsets(16)
+
+// View is the content of the plugs tab. Like all widgets, it must only be used
 // from the UI goroutine.
 type View struct {
 	root   *ui.Container
@@ -72,7 +74,7 @@ func NewView(addrs []string, note string) *View {
 
 	v.root = ui.NewContainer()
 	v.root.SetLayout(ui.VBox(10))
-	v.root.SetPadding(geom.UniformInsets(16))
+	v.root.SetPadding(padding)
 	v.root.Add(title)
 	v.root.Add(v.power)
 	v.root.Add(summary)
@@ -81,7 +83,7 @@ func NewView(addrs []string, note string) *View {
 	return v
 }
 
-// Widget returns the widget to show in the window.
+// Widget returns the widget to show in the tab.
 func (v *View) Widget() ui.Widget { return v.root }
 
 // SetNote replaces the note beside the title.
