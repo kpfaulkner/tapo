@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -31,6 +32,11 @@ type Found struct {
 	Type     string
 	MAC      string
 	Protocol string // "KLAP", "TPAP" or "AES"
+}
+
+// HasEnergyMonitoring reports whether the device is a model that measures energy.
+func (f Found) HasEnergyMonitoring() bool {
+	return strings.HasPrefix(f.Model, "P110") || strings.HasPrefix(f.Model, "P115")
 }
 
 // Discover broadcasts on every IPv4 network until ctx is done and returns the

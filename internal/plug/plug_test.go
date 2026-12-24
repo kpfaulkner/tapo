@@ -75,6 +75,17 @@ func TestReadCombinesBothSources(t *testing.T) {
 	}
 }
 
+func TestInfo(t *testing.T) {
+	logins := 0
+	c := clientWith(&fakeSession{replies: map[string]string{"get_device_info": `{"error_code":0,"result":{"nickname":"TGFtcA==",` +
+		`"model":"P110M","mac":"02-00-00-00-00-01","fw_ver":"1.4.1","device_on":true}}`}}, &logins)
+	got, err := c.Info(context.Background())
+	want := Info{Name: "Lamp", Model: "P110M", MAC: "02-00-00-00-00-01", Firmware: "1.4.1", On: true}
+	if err != nil || got != want {
+		t.Errorf("got %+v, error %v; want %+v", got, err, want)
+	}
+}
+
 func TestReadToleratesOneMissingSource(t *testing.T) {
 	for method, reply := range map[string]string{"get_energy_usage": usageReply, "get_emeter_data": meterReply} {
 		logins := 0
@@ -154,6 +165,14 @@ func TestBroadcastOf(t *testing.T) {
 		b, ok := broadcastOf(n)
 		if ok != (want != "") || (ok && b.String() != want) {
 			t.Errorf("%s: got %v %v, want %q", cidr, b, ok, want)
+		}
+	}
+}
+
+func TestHasEnergyMonitoring(t *testing.T) {
+	for model, want := range map[string]bool{"P110M(AU)": true, "P115": true, "P100": false, "L530": false} {
+		if got := (Found{Model: model}).HasEnergyMonitoring(); got != want {
+			t.Errorf("%s: got %t, want %t", model, got, want)
 		}
 	}
 }

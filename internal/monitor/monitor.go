@@ -28,6 +28,7 @@ type Target struct {
 // Reading hold the last good values, or are zero if there never were any.
 type Status struct {
 	Addr    string
+	Time    time.Time // when the poll finished
 	Info    plug.Info
 	Reading plug.Reading
 	Err     error
@@ -54,7 +55,7 @@ func poll(ctx context.Context, t Target, interval time.Duration, report func(Sta
 		if ctx.Err() != nil {
 			return
 		}
-		s.Err = err
+		s.Time, s.Err = time.Now(), err
 		if err == nil {
 			s.Info, s.Reading = info, reading
 		}

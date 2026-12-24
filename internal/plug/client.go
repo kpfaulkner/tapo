@@ -31,6 +31,7 @@ type Credentials struct {
 type Info struct {
 	Name     string
 	Model    string
+	MAC      string // stays the same when the IP address changes
 	Firmware string
 	On       bool
 }
@@ -122,6 +123,7 @@ func (c *Client) Info(ctx context.Context) (Info, error) {
 	var r struct {
 		Nickname string `json:"nickname"`
 		Model    string `json:"model"`
+		MAC      string `json:"mac"`
 		Firmware string `json:"fw_ver"`
 		On       bool   `json:"device_on"`
 	}
@@ -132,7 +134,7 @@ func (c *Client) Info(ctx context.Context) (Info, error) {
 	if b, err := base64.StdEncoding.DecodeString(name); err == nil {
 		name = string(b)
 	}
-	return Info{Name: name, Model: r.Model, Firmware: r.Firmware, On: r.On}, nil
+	return Info{Name: name, Model: r.Model, MAC: r.MAC, Firmware: r.Firmware, On: r.On}, nil
 }
 
 // Read takes an energy sample. It fails only if the plug offers neither kind of

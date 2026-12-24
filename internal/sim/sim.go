@@ -16,7 +16,7 @@ var errOffline = errors.New("simulated: plug is offline")
 // Plug is a simulated plug. It draws a varying load and adds up the energy used
 // between readings. Like plug.Client, it is not safe for concurrent use.
 type Plug struct {
-	name           string
+	name, mac      string
 	watts, jitter  float64
 	todayWh, monWh float64
 	// The plug is unreachable for the last part of each cycle. Zero is never.
@@ -30,10 +30,10 @@ type Plug struct {
 // a range reserved for documentation, so they cannot be real devices.
 func Targets() []monitor.Target {
 	return []monitor.Target{
-		{Addr: "192.0.2.11", Device: &Plug{name: "Fridge", watts: 95, jitter: 15, todayWh: 840, monWh: 24100}},
-		{Addr: "192.0.2.12", Device: &Plug{name: "Office PC", watts: 210, jitter: 90, todayWh: 1320, monWh: 31800}},
-		{Addr: "192.0.2.13", Device: &Plug{name: "Heater", todayWh: 0, monWh: 5200}},
-		{Addr: "192.0.2.14", Device: &Plug{name: "TV", watts: 120, jitter: 25, todayWh: 260, monWh: 7900,
+		{Addr: "192.0.2.11", Device: &Plug{name: "Fridge", mac: "02-00-00-00-00-11", watts: 95, jitter: 15, todayWh: 840, monWh: 24100}},
+		{Addr: "192.0.2.12", Device: &Plug{name: "Office PC", mac: "02-00-00-00-00-12", watts: 210, jitter: 90, todayWh: 1320, monWh: 31800}},
+		{Addr: "192.0.2.13", Device: &Plug{name: "Heater", mac: "02-00-00-00-00-13", todayWh: 0, monWh: 5200}},
+		{Addr: "192.0.2.14", Device: &Plug{name: "TV", mac: "02-00-00-00-00-14", watts: 120, jitter: 25, todayWh: 260, monWh: 7900,
 			cycle: 45 * time.Second, offline: 15 * time.Second}},
 	}
 }
@@ -43,7 +43,7 @@ func (p *Plug) Info(context.Context) (plug.Info, error) {
 	if p.isOffline() {
 		return plug.Info{}, errOffline
 	}
-	return plug.Info{Name: p.name, Model: "P110M", Firmware: "simulated", On: p.watts > 0}, nil
+	return plug.Info{Name: p.name, Model: "P110M", MAC: p.mac, Firmware: "simulated", On: p.watts > 0}, nil
 }
 
 // Read implements monitor.Device.

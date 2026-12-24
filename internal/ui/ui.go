@@ -24,6 +24,7 @@ const (
 // from the UI goroutine.
 type View struct {
 	root   *ui.Container
+	note   *ui.Label
 	power  *ui.Label
 	energy *ui.Label
 	online *ui.Label
@@ -36,6 +37,7 @@ type View struct {
 // is shown beside the title.
 func NewView(addrs []string, note string) *View {
 	v := &View{
+		note:   ui.NewLabel(note),
 		power:  ui.NewLabel("", ui.LabelFont(ui.DefaultFont(32))),
 		energy: ui.NewLabel(""),
 		online: ui.NewLabel(""),
@@ -45,7 +47,7 @@ func NewView(addrs []string, note string) *View {
 	title := ui.NewContainer()
 	title.SetLayout(ui.HBox(12))
 	title.Add(ui.NewLabel("Total power"), ui.Weight(1))
-	title.Add(ui.NewLabel(note))
+	title.Add(v.note)
 
 	summary := ui.NewContainer()
 	summary.SetLayout(ui.HBox(24))
@@ -81,6 +83,9 @@ func NewView(addrs []string, note string) *View {
 
 // Widget returns the widget to show in the window.
 func (v *View) Widget() ui.Widget { return v.root }
+
+// SetNote replaces the note beside the title.
+func (v *View) SetNote(note string) { v.note.SetText(note) }
 
 // Update shows a new status. The address must be one given to NewView.
 func (v *View) Update(s monitor.Status) {

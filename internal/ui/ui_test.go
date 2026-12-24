@@ -41,6 +41,9 @@ func TestShowsReadingsAndTotals(t *testing.T) {
 	v.Update(status("b", "Fridge", 100000, 500))
 	wantTexts(t, h, "Lamp", "7.4 W", "240.1 V", "0.42 A", "0.12 kWh", "9.00 kWh", "On",
 		"107.4 W", "Today: 0.62 kWh", "2 of 2 plugs online")
+
+	v.SetNote("Not recording")
+	wantTexts(t, h, "Not recording")
 }
 
 func TestUnreachablePlug(t *testing.T) {
