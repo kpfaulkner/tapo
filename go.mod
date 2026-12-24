@@ -5,17 +5,21 @@ go 1.27.0
 require (
 	github.com/insomniacslk/tapo v1.2.0
 	github.com/kpfaulkner/guie v0.0.4-0.20261122202516-f6528fe2e5c9
+	github.com/zalando/go-keyring v0.2.9
+	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
 	modernc.org/sqlite v1.64.0
 )
 
 require (
 	filippo.io/nistec v0.0.4 // indirect
+	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/ebitengine/gomobile v0.0.0-20260820040257-d11f821a26a6 // indirect
 	github.com/ebitengine/hideconsole v1.0.0 // indirect
 	github.com/ebitengine/purego v0.11.0 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
+	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/hajimehoshi/ebiten/v2 v2.10.5 // indirect
 	github.com/insomniacslk/xjson v0.0.0-20231023101448-2249e546a131 // indirect
@@ -30,7 +34,6 @@ require (
 	golang.org/x/image v0.45.0 // indirect
 	golang.org/x/mobile v0.0.0-20250606033058-a2a15c67f36f // indirect
 	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect

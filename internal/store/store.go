@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -14,11 +15,9 @@ import (
 	_ "modernc.org/sqlite" // the "sqlite" driver
 )
 
-// schemaVersion is saved in the database, so that a later version of the app
-// can tell which tables it has.
-const schemaVersion = 1
-
-const schema = `
+// migrations bring a database up to date. How many have been applied is saved in
+// it, so never change one that has been released: add another.
+var migrations = []string{`
 CREATE TABLE device (
 	id    INTEGER PRIMARY KEY,
 	mac   TEXT NOT NULL UNIQUE,
@@ -37,7 +36,40 @@ CREATE TABLE reading (
 	month_wh       INTEGER,
 	PRIMARY KEY (device_id, minute)
 ) WITHOUT ROWID;
-`
+`, `
+CREATE TABLE live (
+	address    TEXT PRIMARY KEY,
+	mac        TEXT NOT NULL,
+	name       TEXT NOT NULL,
+	model      TEXT NOT NULL,
+	polled_at  INTEGER NOT NULL, -- Unix seconds
+	problem    TEXT NOT NULL,
+	is_on      INTEGER NOT NULL,
+	power_mw   INTEGER NOT NULL,
+	voltage_mv INTEGER,
+	current_ma INTEGER,
+	today_wh   INTEGER,
+	month_wh   INTEGER
+);
+CREATE TABLE recorder ( -- always one row
+	seen_at INTEGER NOT NULL, -- Unix seconds, or 0 if it has ended
+	message TEXT NOT NULL,
+	stop    INTEGER NOT NULL
+);
+INSERT INTO recorder VALUES (0, '', 0);
+`, `
+CREATE TABLE price_list (
+	id        INTEGER PRIMARY KEY,
+	starts_on TEXT NOT NULL UNIQUE -- local date, such as 2026-12-24
+);
+CREATE TABLE price (
+	list_id      INTEGER NOT NULL REFERENCES price_list(id) ON DELETE CASCADE,
+	weekend      INTEGER NOT NULL, -- 0 or 1
+	start_minute INTEGER NOT NULL, -- after midnight
+	microdollars INTEGER NOT NULL, -- per kWh
+	PRIMARY KEY (list_id, weekend, start_minute)
+) WITHOUT ROWID;
+`}
 
 // Device identifies a plug. The MAC address is what ties readings to it, as its
 // IP address and name can change.
@@ -102,8 +134,9 @@ func dsn(path string) string {
 		p = "/" + p // C:/dir becomes /C:/dir
 	}
 	u := url.URL{Scheme: "file", Path: p, RawQuery: url.Values{
-		// WAL lets another program read while this one writes.
-		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "foreign_keys(1)"},
+		// WAL lets the app read while the recorder writes. With it, NORMAL is safe
+		// and avoids waiting for the disk at every write.
+		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(NORMAL)", "foreign_keys(1)"},
 		"_txlock": {"immediate"},
 	}.Encode()}
 	return u.String()
@@ -119,17 +152,16 @@ func migrate(db *sql.DB) error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	switch version {
-	case schemaVersion:
-		return nil
-	case 0: // a new database
-	default:
-		return fmt.Errorf("database version %d is not supported, want %d", version, schemaVersion)
+	if version > len(migrations) {
+		return fmt.Errorf("it was made by a newer version of the app (database version %d, want %d)",
+			version, len(migrations))
 	}
-	if _, err := tx.Exec(schema); err != nil {
-		return err
+	for _, m := range migrations[version:] {
+		if _, err := tx.Exec(m); err != nil {
+			return err
+		}
 	}
-	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations))); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -288,4 +320,19 @@ func (s *Store) Totals(ctx context.Context, mac string, from, to time.Time, fn f
 		fn(t)
 	}
 	return rows.Err()
+}
+
+// MonthTotal returns the plug's own count of the energy it used in a month, in
+// Wh, as last recorded between two times in that month. It is 0 if there is
+// none.
+func (s *Store) MonthTotal(ctx context.Context, mac string, from, to time.Time) (int, error) {
+	var wh int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT month_wh FROM device CROSS JOIN reading ON reading.device_id = device.id
+		WHERE mac = ? AND month_wh IS NOT NULL AND minute >= ? AND minute < ?
+		ORDER BY minute DESC LIMIT 1`, mac, from.Unix(), to.Unix()).Scan(&wh)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return wh, err
 }

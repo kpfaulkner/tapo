@@ -1,191 +1,100 @@
-// Command tapo shows live energy readings from Tapo plugs and records their
-// history.
+// Command tapo shows live energy readings from Tapo plugs, and their history.
 //
-//	tapo                 discover the plugs on the network
+//	tapo                 find the plugs on the network
 //	tapo 192.168.1.20    use the given plugs
-//	tapo -sim            use simulated plugs, without recording them
-//	tapo -db FILE        record to FILE instead of the usual database
+//	tapo -sim            use simulated plugs, and forget their history afterwards
+//	tapo -db FILE        use FILE instead of the usual database
+//	tapo -stop           stop the background recorder
 //
-// Credentials are those of the Tapo app. They come from TAPO_USERNAME and
-// TAPO_PASSWORD, or are asked for if there is a terminal.
+// The plugs are read by a recorder, which is this same program started with
+// -record. It has no window. The app starts it when needed, and either stops it
+// on closing or leaves it running, as chosen in the window.
+//
+// The login is that of the Tapo app. It is asked for once and saved, unless
+// TAPO_USERNAME and TAPO_PASSWORD are set.
 package main
 
 import (
 	"context"
-	"errors"
 	"flag"
-	"fmt"
 	"log"
 	"os"
 	"os/signal"
-	"slices"
+	"path/filepath"
+	"syscall"
 	"time"
 
-	"github.com/kpfaulkner/guie/ui"
-
-	"github.com/kpfaulkner/tapo/internal/creds"
-	"github.com/kpfaulkner/tapo/internal/graph"
-	"github.com/kpfaulkner/tapo/internal/history"
-	"github.com/kpfaulkner/tapo/internal/monitor"
-	"github.com/kpfaulkner/tapo/internal/plug"
-	"github.com/kpfaulkner/tapo/internal/sim"
+	"github.com/kpfaulkner/tapo/internal/recorder"
 	"github.com/kpfaulkner/tapo/internal/store"
-	tapoui "github.com/kpfaulkner/tapo/internal/ui"
 )
 
+// settings are the command line options that the app passes on to the recorder.
+type settings struct {
+	db       string
+	interval time.Duration
+	simulate bool
+	hosts    []string
+}
+
 func main() {
-	interval := flag.Duration("interval", 5*time.Second, "time between readings")
-	wait := flag.Duration("wait", 3*time.Second, "how long to wait for discovery replies")
-	simulate := flag.Bool("sim", false, "use simulated plugs")
-	dbPath := flag.String("db", "", "database file (default tapo/tapo.db in the user's config directory; none with -sim)")
+	var s settings
+	flag.DurationVar(&s.interval, "interval", 5*time.Second, "time between readings")
+	flag.BoolVar(&s.simulate, "sim", false, "use simulated plugs")
+	flag.StringVar(&s.db, "db", "", "database file (default tapo/tapo.db in the user's config directory; temporary with -sim)")
+	record := flag.Bool("record", false, "record in the background, without a window")
+	stop := flag.Bool("stop", false, "stop the background recorder")
 	flag.Parse()
-	if *interval <= 0 {
+	s.hosts = flag.Args()
+	if s.interval <= 0 {
 		log.Fatal("-interval must be more than zero")
 	}
 
-	var targets []monitor.Target
+	// Ctrl+C and closing the console end the program in the normal way.
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
 	var err error
-	note := ""
-	if *simulate {
-		targets, note = sim.Targets(), "Simulated plugs"
-	} else {
-		targets, err = realTargets(flag.Args(), *wait)
+	switch {
+	case *record:
+		err = runRecorder(ctx, s)
+	case *stop:
+		err = stopRecorder(s)
+	default:
+		err = runApp(ctx, s)
 	}
-
-	app := ui.NewApp(ui.WithTitle("Tapo energy monitor"), ui.WithSize(960, 680))
-	// Ctrl+C closes the window, so that the last readings are saved.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	context.AfterFunc(ctx, app.Quit)
-
-	finish := func() {}
 	if err != nil {
-		// Also shown in the window, as the Windows build has no console.
-		log.Print(err)
-		app.SetContent(ui.NewLabel("Could not start: " + err.Error()))
-	} else {
-		finish = start(ctx, app, targets, *interval, note, *dbPath, !*simulate || *dbPath != "")
-	}
-
-	err = app.Run()
-	stop()
-	finish()
-	if err != nil {
+		cancel()
 		log.Fatal(err)
 	}
 }
 
-// start shows the targets in the window and polls them until ctx is done. If
-// record is set it also saves their history. The returned function waits for
-// polling to end and saves what is left.
-func start(ctx context.Context, app *ui.App, targets []monitor.Target, interval time.Duration,
-	note, dbPath string, record bool) (finish func()) {
-	addrs := make([]string, len(targets))
-	for i, t := range targets {
-		addrs[i] = t.Addr
+// open opens the database, and sets s.db to where it is.
+func (s *settings) open() (*store.Store, error) {
+	var err error
+	if s.db == "" {
+		s.db, err = store.DefaultPath()
+	} else {
+		s.db, err = filepath.Abs(s.db)
 	}
-	view := tapoui.NewView(addrs, note)
-
-	// Without a database the live readings still work.
-	var db *store.Store
-	var recorder *history.Recorder
-	var source graph.Source
-	if record {
-		var err error
-		if db, err = openStore(dbPath); err != nil {
-			log.Print("not recording: ", err)
-			view.SetNote("Not recording: " + err.Error())
-		} else {
-			recorder, source = history.NewRecorder(db), db
-		}
-	}
-	graphs := tapoui.NewGraphs(app, source)
-
-	tabs := ui.NewTabContainer()
-	tabs.AddTab("Plugs", view.Widget())
-	tabs.AddTab("Graphs", graphs.Widget())
-	tabs.OnChange(func(i int) { graphs.SetActive(i == 1) })
-	app.SetContent(tabs)
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		monitor.Run(ctx, targets, interval, func(s monitor.Status) {
-			app.Do(func() {
-				view.Update(s)
-				graphs.Update(s)
-			})
-			if recorder == nil {
-				return
-			}
-			saved, err := recorder.Add(s)
-			switch {
-			case err != nil:
-				log.Print("recording: ", err)
-				app.Do(func() { view.SetNote("Recording problem: " + err.Error()) })
-			case saved > 0:
-				app.Do(func() {
-					view.SetNote(note)
-					graphs.Refresh()
-				})
-			}
-		})
-	}()
-	return func() {
-		<-done
-		if recorder == nil {
-			return
-		}
-		if err := recorder.Flush(); err != nil {
-			log.Print("recording: ", err)
-		}
-		if err := db.Close(); err != nil {
-			log.Print("close database: ", err)
-		}
-	}
-}
-
-func openStore(path string) (*store.Store, error) {
-	if path == "" {
-		var err error
-		if path, err = store.DefaultPath(); err != nil {
-			return nil, err
-		}
-	}
-	return store.Open(path)
-}
-
-// realTargets returns the plugs at hosts, or every energy plug that answers
-// discovery if there are none.
-func realTargets(hosts []string, wait time.Duration) ([]monitor.Target, error) {
-	if len(hosts) == 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), wait)
-		defer cancel()
-		found, err := plug.Discover(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("discover plugs: %w", err)
-		}
-		for _, f := range found {
-			if f.HasEnergyMonitoring() {
-				hosts = append(hosts, f.Addr.String())
-			}
-		}
-	}
-	if len(hosts) == 0 {
-		return nil, errors.New("no energy monitoring plugs found; try passing their IP addresses")
-	}
-	account, err := creds.Get()
 	if err != nil {
-		return nil, fmt.Errorf("get credentials: %w", err)
+		return nil, err
 	}
+	return store.Open(s.db)
+}
 
-	var targets []monitor.Target
-	for _, h := range hosts {
-		// Rows are identified by address, so ignore repeats.
-		if slices.ContainsFunc(targets, func(t monitor.Target) bool { return t.Addr == h }) {
-			continue
-		}
-		targets = append(targets, monitor.Target{Addr: h, Device: plug.NewClient(h, account)})
+// recordCommand returns the command that starts the recorder.
+func (s *settings) recordCommand(program string) []string {
+	args := []string{program, "-record", "-db", s.db, "-interval", s.interval.String()}
+	if s.simulate {
+		args = append(args, "-sim")
 	}
-	return targets, nil
+	return append(args, s.hosts...)
+}
+
+func stopRecorder(s settings) error {
+	db, err := s.open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	return recorder.NewWatcher(db, s.db, nil).Stop()
 }

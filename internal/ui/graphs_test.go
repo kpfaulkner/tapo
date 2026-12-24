@@ -7,6 +7,7 @@ import (
 
 	"github.com/kpfaulkner/guie/guitest"
 
+	"github.com/kpfaulkner/tapo/internal/monitor"
 	"github.com/kpfaulkner/tapo/internal/store"
 )
 
@@ -35,8 +36,7 @@ func TestGraphs(t *testing.T) {
 	}
 	lamp, fridge := status("1", "Lamp", 7400, 120), status("2", "Fridge", 100000, 500)
 	lamp.Info.MAC, fridge.Info.MAC = "a", "b"
-	g.Update(lamp)
-	g.Update(fridge)
+	g.Show([]monitor.Status{lamp, fridge})
 	g.Refresh()
 	wantTexts(t, h, "107.4 W", "0.62 kWh", "18.00 kWh", "200") // 200 W on the axis
 	if h.Frame().HasText("No readings in this period") {
@@ -56,13 +56,4 @@ func TestGraphs(t *testing.T) {
 		t.Fatalf("chose %q, want a", g.mac)
 	}
 	wantTexts(t, h, "Lamp (a)", "7.4 W", "0.12 kWh", "9.00 kWh", "100")
-}
-
-func TestGraphsWithoutRecording(t *testing.T) {
-	h := guitest.New(1000, 700)
-	g := NewGraphs(h.App, nil)
-	h.SetContent(g.Widget())
-	g.SetActive(true)
-	g.Update(status("1", "Lamp", 7400, 120))
-	wantTexts(t, h, "7.4 W", "There are no graphs, as readings are not being recorded.")
 }

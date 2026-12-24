@@ -13,6 +13,7 @@ import (
 
 	"github.com/kpfaulkner/tapo/internal/monitor"
 	"github.com/kpfaulkner/tapo/internal/plug"
+	"github.com/kpfaulkner/tapo/internal/recorder"
 )
 
 const (
@@ -35,11 +36,10 @@ type View struct {
 	latest map[string]monitor.Status // by address
 }
 
-// NewView returns a view with a waiting row for each address. A non-empty note
-// is shown beside the title.
-func NewView(addrs []string, note string) *View {
+// NewView returns a view without any plugs.
+func NewView() *View {
 	v := &View{
-		note:   ui.NewLabel(note),
+		note:   ui.NewLabel(""),
 		power:  ui.NewLabel("", ui.LabelFont(ui.DefaultFont(32))),
 		energy: ui.NewLabel(""),
 		online: ui.NewLabel(""),
@@ -68,9 +68,6 @@ func NewView(addrs []string, note string) *View {
 	})
 	v.table.SetStriped(true)
 	v.table.SetHorizontalScroll(true)
-	for _, a := range addrs {
-		v.table.AddRow(noValue, a, noValue, noValue, noValue, noValue, noValue, "Connecting")
-	}
 
 	v.root = ui.NewContainer()
 	v.root.SetLayout(ui.VBox(10))
@@ -89,17 +86,36 @@ func (v *View) Widget() ui.Widget { return v.root }
 // SetNote replaces the note beside the title.
 func (v *View) SetNote(note string) { v.note.SetText(note) }
 
-// Update shows a new status. The address must be one given to NewView.
-func (v *View) Update(s monitor.Status) {
-	v.latest[s.Addr] = s
-	// Sorting moves rows, so find this one by its address.
-	for i := range v.table.RowCount() {
-		if v.table.Row(i)[addrColumn] == s.Addr {
-			v.table.SetRow(i, cells(s)...)
-			break
+// Show shows the latest status of every plug. Plugs that are no longer among
+// them lose their row.
+func (v *View) Show(plugs []monitor.Status) {
+	v.latest = byAddress(plugs)
+	// Sorting moves rows, so go by the address in them.
+	shown := map[string]bool{}
+	for i := v.table.RowCount() - 1; i >= 0; i-- {
+		addr := v.table.Row(i)[addrColumn]
+		s, ok := v.latest[addr]
+		if !ok {
+			v.table.RemoveRow(i)
+			continue
+		}
+		shown[addr] = true
+		v.table.SetRow(i, cells(s)...)
+	}
+	for _, s := range plugs {
+		if !shown[s.Addr] {
+			v.table.AddRow(cells(s)...)
 		}
 	}
 	v.updateSummary()
+}
+
+func byAddress(plugs []monitor.Status) map[string]monitor.Status {
+	out := make(map[string]monitor.Status, len(plugs))
+	for _, s := range plugs {
+		out[s.Addr] = s
+	}
+	return out
 }
 
 func (v *View) updateSummary() {
@@ -144,6 +160,8 @@ func statusText(s monitor.Status) string {
 	switch {
 	case errors.Is(s.Err, plug.ErrAuthRejected):
 		return "Login rejected"
+	case errors.Is(s.Err, recorder.ErrNotRunning):
+		return "Waiting"
 	case s.Err != nil:
 		return "Unreachable"
 	case s.Info.On:
@@ -156,12 +174,12 @@ func formatWatts(w float64) string { return fmt.Sprintf("%.1f W", w) }
 
 func formatEnergy(wh int) string { return fmt.Sprintf("%.2f kWh", float64(wh)/1000) }
 
-// lessNumber compares cells such as "12.5 W" by value. Cells without a number
+// lessNumber compares cells such as "12.5 W" and "$0.35" by value. Cells without a number
 // sort first.
 func lessNumber(a, b string) bool { return leadingNumber(a) < leadingNumber(b) }
 
 func leadingNumber(s string) float64 {
-	number, _, _ := strings.Cut(s, " ")
+	number, _, _ := strings.Cut(strings.TrimPrefix(s, "$"), " ")
 	f, err := strconv.ParseFloat(number, 64)
 	if err != nil {
 		return -1

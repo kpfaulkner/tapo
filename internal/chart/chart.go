@@ -22,7 +22,8 @@ const (
 // Slot is one position along the horizontal axis.
 type Slot struct {
 	Tick  string // axis label, or empty for none
-	Name  string // shown when hovering
+	Name  string // shown when hovering, with Text
+	Text  string // the value in words
 	Value float64
 	OK    bool // false if there is no data, which leaves a gap
 }
@@ -32,21 +33,20 @@ type Chart struct {
 	canvas *ui.CanvasWidget
 	title  string
 	bars   bool
-	format func(float64) string
 	slots  []Slot
 	mouse  geom.Point
 
 	titleFont, font render.FontFace
 }
 
-// NewLine returns a line chart. format is used for the value when hovering.
-func NewLine(title string, format func(float64) string) *Chart { return newChart(title, false, format) }
+// NewLine returns a line chart.
+func NewLine(title string) *Chart { return newChart(title, false) }
 
-// NewBars returns a bar chart. format is used for the value when hovering.
-func NewBars(title string, format func(float64) string) *Chart { return newChart(title, true, format) }
+// NewBars returns a bar chart.
+func NewBars(title string) *Chart { return newChart(title, true) }
 
-func newChart(title string, bars bool, format func(float64) string) *Chart {
-	c := &Chart{title: title, bars: bars, format: format, titleFont: ui.DefaultFont(14), font: ui.DefaultFont(12)}
+func newChart(title string, bars bool) *Chart {
+	c := &Chart{title: title, bars: bars, titleFont: ui.DefaultFont(14), font: ui.DefaultFont(12)}
 	c.canvas = ui.NewCanvasWidget(c.draw, ui.CanvasMinSize(240, 130), ui.CanvasOnEvent(func(ev *ui.Event) bool {
 		if ev.Type == ui.EventPointerEnter || ev.Type == ui.EventPointerMove {
 			c.mouse = ev.Pos
@@ -59,9 +59,9 @@ func newChart(title string, bars bool, format func(float64) string) *Chart {
 // Widget returns the widget to show.
 func (c *Chart) Widget() ui.Widget { return c.canvas }
 
-// SetSlots replaces the data.
-func (c *Chart) SetSlots(slots []Slot) {
-	c.slots = slots
+// Show replaces the title and the data.
+func (c *Chart) Show(title string, slots []Slot) {
+	c.title, c.slots = title, slots
 	c.canvas.Invalidate()
 }
 
@@ -213,7 +213,7 @@ func (c *Chart) drawTooltip(cv render.Canvas, p plot, i int) {
 	s := c.slots[i]
 	value := "No readings"
 	if s.OK {
-		value = c.format(s.Value)
+		value = s.Text
 	}
 	v, n := cv.MeasureText(value, c.titleFont), cv.MeasureText(s.Name, c.font)
 	box := geom.Rect{X: p.x(i) + 2*gap, Y: p.Y, W: max(v.W, n.W) + 2*gap, H: v.H + n.H + 2*gap}

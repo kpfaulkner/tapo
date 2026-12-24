@@ -8,12 +8,10 @@ import (
 	"github.com/kpfaulkner/guie/theme"
 )
 
-func format(v float64) string { return fmt.Sprintf("%.0f W", v) }
-
 func slots(values ...float64) []Slot {
 	out := make([]Slot, len(values))
 	for i, v := range values {
-		out[i] = Slot{Name: fmt.Sprintf("slot %d", i), Value: v, OK: v >= 0}
+		out[i] = Slot{Name: fmt.Sprintf("slot %d", i), Text: fmt.Sprintf("%.0f W", v), Value: v, OK: v >= 0}
 	}
 	return out
 }
@@ -21,12 +19,12 @@ func slots(values ...float64) []Slot {
 func show(c *Chart, s []Slot) *guitest.Harness {
 	h := guitest.New(600, 300)
 	h.SetContent(c.Widget())
-	c.SetSlots(s)
+	c.Show("Title", s)
 	return h
 }
 
 func TestGapsBreakTheLine(t *testing.T) {
-	rec := show(NewLine("Power", format), slots(10, 20, -1, 30, 40, 50)).Step()
+	rec := show(NewLine("Power"), slots(10, 20, -1, 30, 40, 50)).Step()
 	n := 0
 	for _, op := range rec.OpsOfKind(guitest.OpDrawLine) {
 		if op.Colour == theme.DefaultPalette().Accent {
@@ -39,14 +37,14 @@ func TestGapsBreakTheLine(t *testing.T) {
 }
 
 func TestBarsSkipMissingAndZero(t *testing.T) {
-	rec := show(NewBars("Energy", format), slots(10, 0, -1, 30)).Step()
+	rec := show(NewBars("Energy"), slots(10, 0, -1, 30)).Step()
 	if n := rec.Count(guitest.OpFillRoundRect); n != 2 {
 		t.Errorf("got %d bars, want 2", n)
 	}
 }
 
 func TestHoverShowsValue(t *testing.T) {
-	c := NewLine("Power", format)
+	c := NewLine("Power")
 	h := show(c, slots(10, -1))
 	if rec := h.Step(); rec.HasText("10 W") {
 		t.Error("value shown without hovering")
@@ -63,7 +61,7 @@ func TestHoverShowsValue(t *testing.T) {
 
 func TestEmpty(t *testing.T) {
 	for _, s := range [][]Slot{nil, slots(-1, -1)} {
-		if rec := show(NewBars("Energy", format), s).Step(); !rec.HasText("No readings in this period") {
+		if rec := show(NewBars("Energy"), s).Step(); !rec.HasText("No readings in this period") {
 			t.Errorf("texts %q", rec.Texts())
 		}
 	}

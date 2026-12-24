@@ -1,0 +1,151 @@
+package recorder
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"sync/atomic"
+	"time"
+
+	"github.com/kpfaulkner/tapo/internal/monitor"
+	"github.com/kpfaulkner/tapo/internal/store"
+)
+
+const (
+	watchInterval = time.Second
+	staleAfter    = 15 * time.Second // without a sign of life
+	startWait     = 10 * time.Second // between attempts to start it
+	maxStarts     = 3                // attempts in a row
+	stopTimeout   = 15 * time.Second
+)
+
+// ErrNotRunning is the error of every plug while there is no recorder.
+var ErrNotRunning = errors.New("the recorder is not running")
+
+// Snapshot is what the recorder last reported.
+type Snapshot struct {
+	Plugs   []monitor.Status
+	Message string    // a problem to show, if any
+	Newest  time.Time // the latest minute of history
+}
+
+// Watcher follows the recorder from the app, and starts it when it is not
+// running.
+type Watcher struct {
+	db      *store.Store
+	path    string // of the database
+	command func() *exec.Cmd
+
+	children atomic.Int32 // started here and still running
+	starts   atomic.Int32 // since it was last seen running
+}
+
+// NewWatcher returns a watcher of the recorder for the database at path. command
+// returns the command that starts it.
+func NewWatcher(db *store.Store, path string, command func() *exec.Cmd) *Watcher {
+	return &Watcher{db: db, path: path, command: command}
+}
+
+// Run calls show every second until ctx is done.
+func (w *Watcher) Run(ctx context.Context, show func(Snapshot)) {
+	ticker := time.NewTicker(watchInterval)
+	defer ticker.Stop()
+	var lastStart time.Time
+	for {
+		s, running, err := w.snapshot(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case err != nil:
+			s.Message = "Could not read the database: " + err.Error()
+		case running:
+			w.starts.Store(0)
+		case w.starts.Load() < maxStarts || time.Since(lastStart) < startWait:
+			if time.Since(lastStart) >= startWait {
+				lastStart = time.Now()
+				w.starts.Add(1)
+				err = w.start()
+			}
+			s.Message = "Starting the recorder..."
+			if err != nil {
+				s.Message = "Could not start the recorder: " + err.Error()
+			}
+		case s.Message == "":
+			s.Message = "The recorder keeps stopping. See recorder.log beside the database."
+		}
+		show(s)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (w *Watcher) snapshot(ctx context.Context) (s Snapshot, running bool, err error) {
+	seen, message, err := w.db.Recorder(ctx)
+	if err != nil {
+		return s, false, err
+	}
+	s.Message = message
+	running = time.Since(seen) < staleAfter
+	live, err := w.db.Live(ctx)
+	if err != nil {
+		return s, running, err
+	}
+	for _, l := range live {
+		status := statusOf(l)
+		if !running {
+			status.Err = ErrNotRunning
+		}
+		s.Plugs = append(s.Plugs, status)
+	}
+	s.Newest, err = w.db.Newest(ctx)
+	return s, running, err
+}
+
+func (w *Watcher) start() error {
+	cmd := w.command()
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	w.children.Add(1)
+	go func() {
+		_ = cmd.Wait() // it reports its own problems
+		w.children.Add(-1)
+	}()
+	return nil
+}
+
+// Restart makes the recorder start again, for example to use a new password.
+// Run does the starting.
+func (w *Watcher) Restart(ctx context.Context) error {
+	w.starts.Store(0)
+	return w.db.RequestStop(ctx)
+}
+
+// Stop stops the recorder and waits until it has. Run must have returned.
+func (w *Watcher) Stop() error {
+	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
+	defer cancel()
+	for {
+		// One that is still starting forgets the request, so repeat it.
+		if err := w.db.RequestStop(ctx); err != nil {
+			return err
+		}
+		if w.children.Load() == 0 {
+			if l, err := TryLock(w.path); err == nil {
+				return l.Close()
+			} else if !errors.Is(err, ErrLocked) {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("the recorder did not stop in time")
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}

@@ -1,0 +1,297 @@
+// Package recorder polls the plugs in the background, saves their history, and
+// passes live values to the app through the database.
+package recorder
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/kpfaulkner/tapo/internal/history"
+	"github.com/kpfaulkner/tapo/internal/monitor"
+	"github.com/kpfaulkner/tapo/internal/plug"
+	"github.com/kpfaulkner/tapo/internal/store"
+)
+
+const (
+	beatInterval = time.Second
+	dbTimeout    = 10 * time.Second
+
+	// How often to look for plugs: normally, when one cannot be reached, as its
+	// address may have changed, and when there are none.
+	findInterval        = 5 * time.Minute
+	findIntervalMissing = time.Minute
+	findIntervalNone    = 15 * time.Second
+)
+
+// Plug is where a plug was found. Key stays the same when its address changes.
+type Plug struct {
+	Key, Addr string
+}
+
+// Config says what to record.
+type Config struct {
+	DB       *store.Store
+	Interval time.Duration
+	Log      *log.Logger
+
+	// Fixed plugs are always polled. If there are any, Find is not used.
+	Fixed []monitor.Target
+	// Find looks for plugs on the network and Connect returns one of them.
+	Find    func(context.Context) ([]Plug, error)
+	Connect func(addr string) monitor.Device
+}
+
+type recorder struct {
+	Config
+	history *history.Recorder
+	polls   map[string]*polling // by key
+
+	mu                       sync.Mutex
+	findProblem, saveProblem string
+}
+
+// polling is the polling of one plug.
+type polling struct {
+	addr    string
+	cancel  context.CancelFunc
+	done    chan struct{}
+	missing atomic.Bool // the plug cannot be reached
+}
+
+// Run records until ctx is done or the app asks it to stop.
+func Run(ctx context.Context, c Config) error {
+	r := &recorder{Config: c, history: history.NewRecorder(c.DB), polls: map[string]*polling{}}
+	if err := r.write(c.DB.StartRecorder); err != nil {
+		return fmt.Errorf("start recorder: %w", err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		cancel()
+		for _, p := range r.polls {
+			<-p.done
+		}
+		if err := r.history.Flush(); err != nil {
+			c.Log.Print("save history: ", err)
+		}
+		if err := r.write(func(ctx context.Context) error { return c.DB.EndRecorder(ctx, "") }); err != nil {
+			c.Log.Print("end recorder: ", err)
+		}
+	}()
+
+	for _, t := range c.Fixed {
+		r.start(ctx, t.Addr, t.Addr, t.Device)
+	}
+	type result struct {
+		plugs []Plug
+		err   error
+	}
+	found := make(chan result, 1)
+	finding := false
+	var lastFind time.Time
+	ticker := time.NewTicker(beatInterval)
+	defer ticker.Stop()
+	for {
+		if len(c.Fixed) == 0 && !finding && time.Since(lastFind) >= r.findDelay() {
+			finding = true
+			go func() {
+				plugs, err := c.Find(ctx)
+				found <- result{plugs, err}
+			}()
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case f := <-found:
+			finding, lastFind = false, time.Now()
+			r.found(ctx, f.plugs, f.err)
+		case <-ticker.C:
+			var stop bool
+			err := r.write(func(ctx context.Context) (err error) {
+				stop, err = c.DB.Beat(ctx, r.message())
+				return err
+			})
+			if err != nil {
+				c.Log.Print("update recorder state: ", err)
+			}
+			if stop {
+				return nil
+			}
+		}
+	}
+}
+
+// write runs a database write that must finish even while stopping.
+func (r *recorder) write(fn func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
+	defer cancel()
+	return fn(ctx)
+}
+
+func (r *recorder) findDelay() time.Duration {
+	if len(r.polls) == 0 {
+		return findIntervalNone
+	}
+	for _, p := range r.polls {
+		if p.missing.Load() {
+			return findIntervalMissing
+		}
+	}
+	return findInterval
+}
+
+// found starts polling new plugs, and those that have moved at their new address.
+// Plugs that did not answer stay as they are.
+func (r *recorder) found(ctx context.Context, plugs []Plug, err error) {
+	problem := ""
+	switch {
+	case err != nil:
+		problem = "Could not look for plugs: " + err.Error()
+	case len(plugs) == 0 && len(r.polls) == 0:
+		problem = "No plugs found yet, still looking."
+	}
+	r.mu.Lock()
+	changed := problem != r.findProblem
+	r.findProblem = problem
+	r.mu.Unlock()
+	if changed && problem != "" {
+		r.Log.Print(problem)
+	}
+
+	for _, f := range plugs {
+		if p := r.polls[f.Key]; p != nil && p.addr == f.Addr {
+			continue
+		}
+		// Stop polling this plug's old address, and whichever plug had its new one.
+		for _, key := range slices.Collect(maps.Keys(r.polls)) {
+			if key == f.Key || r.polls[key].addr == f.Addr {
+				r.stop(key)
+			}
+		}
+		r.Log.Printf("polling plug %s at %s", f.Key, f.Addr)
+		r.start(ctx, f.Key, f.Addr, r.Connect(f.Addr))
+	}
+}
+
+func (r *recorder) start(ctx context.Context, key, addr string, d monitor.Device) {
+	ctx, cancel := context.WithCancel(ctx)
+	p := &polling{addr: addr, cancel: cancel, done: make(chan struct{})}
+	r.polls[key] = p
+	lastProblem := ""
+	go func() {
+		defer close(p.done)
+		monitor.Run(ctx, []monitor.Target{{Addr: addr, Device: d}}, r.Interval, func(s monitor.Status) {
+			problem := ""
+			if s.Err != nil {
+				problem = s.Err.Error()
+			}
+			// Log changes only, not every poll.
+			if (problem == "") != (lastProblem == "") {
+				if problem == "" {
+					r.Log.Printf("%s: working again", addr)
+				} else {
+					r.Log.Printf("%s: %s", addr, problem)
+				}
+			}
+			lastProblem = problem
+			p.missing.Store(s.Err != nil && !errors.Is(s.Err, plug.ErrAuthRejected))
+			r.save(s)
+		})
+	}()
+}
+
+func (r *recorder) stop(key string) {
+	p := r.polls[key]
+	p.cancel()
+	<-p.done
+	delete(r.polls, key)
+	if err := r.write(func(ctx context.Context) error { return r.DB.RemoveLive(ctx, p.addr) }); err != nil {
+		r.Log.Print("remove live values: ", err)
+	}
+}
+
+// save is called by all of the pollers, each on its own goroutine.
+func (r *recorder) save(s monitor.Status) {
+	liveErr := r.write(func(ctx context.Context) error { return r.DB.SaveLive(ctx, liveOf(s)) })
+	saved, err := r.history.Add(s)
+	err = errors.Join(liveErr, err)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case err != nil:
+		problem := "Recording problem: " + err.Error()
+		if problem != r.saveProblem {
+			r.Log.Print(problem)
+		}
+		r.saveProblem = problem
+	case saved > 0:
+		r.saveProblem = ""
+	}
+}
+
+func (r *recorder) message() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.TrimSpace(r.findProblem + " " + r.saveProblem)
+}
+
+// The problems that the app tells apart.
+const (
+	problemRejected    = "rejected"
+	problemUnreachable = "unreachable"
+)
+
+var errUnreachable = errors.New("plug cannot be reached")
+
+func liveOf(s monitor.Status) store.Live {
+	l := store.Live{
+		Address:         s.Addr,
+		Device:          store.Device{MAC: s.Info.MAC, Name: s.Info.Name, Model: s.Info.Model},
+		PolledAt:        s.Time,
+		On:              s.Info.On,
+		PowerMilliwatts: int(s.Reading.PowerWatts() * 1000),
+	}
+	switch {
+	case errors.Is(s.Err, plug.ErrAuthRejected):
+		l.Problem = problemRejected
+	case s.Err != nil:
+		l.Problem = problemUnreachable
+	}
+	if m := s.Reading.Meter; m != nil {
+		l.VoltageMillivolts, l.CurrentMilliamps = new(m.VoltageMillivolts), new(m.CurrentMilliamps)
+	}
+	if u := s.Reading.Usage; u != nil {
+		l.TodayWh, l.MonthWh = new(u.TodayWh), new(u.MonthWh)
+	}
+	return l
+}
+
+func statusOf(l store.Live) monitor.Status {
+	s := monitor.Status{
+		Addr: l.Address,
+		Time: l.PolledAt,
+		Info: plug.Info{MAC: l.Device.MAC, Name: l.Device.Name, Model: l.Device.Model, On: l.On},
+	}
+	switch l.Problem {
+	case "":
+	case problemRejected:
+		s.Err = plug.ErrAuthRejected
+	default:
+		s.Err = errUnreachable
+	}
+	if l.VoltageMillivolts != nil && l.CurrentMilliamps != nil {
+		s.Reading.Meter = &plug.Meter{PowerMilliwatts: l.PowerMilliwatts,
+			VoltageMillivolts: *l.VoltageMillivolts, CurrentMilliamps: *l.CurrentMilliamps}
+	}
+	if l.TodayWh != nil && l.MonthWh != nil {
+		s.Reading.Usage = &plug.Usage{PowerMilliwatts: l.PowerMilliwatts, TodayWh: *l.TodayWh, MonthWh: *l.MonthWh}
+	}
+	return s
+}

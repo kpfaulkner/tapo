@@ -20,7 +20,7 @@ const loadTimeout = 30 * time.Second
 // used from the UI goroutine.
 type Graphs struct {
 	app    *ui.App
-	source graph.Source // nil if nothing is recorded
+	source graph.Source
 
 	root, filters        *ui.Container
 	plugs                *ui.DropdownCombo
@@ -31,13 +31,15 @@ type Graphs struct {
 	devices []store.Device
 	mac     string // of the chosen plug, or empty for all
 	period  graph.Range
+	costs   bool // the bars show costs, not energy
+	data    graph.Data
+	shown   graph.Range // the range of data
 	active  bool
 	loads   int                       // identifies the newest load, as they can finish out of order
 	latest  map[string]monitor.Status // by address
 }
 
-// NewGraphs returns graphs of the readings in source. A nil source shows a
-// message instead of the charts.
+// NewGraphs returns graphs of the readings in source.
 func NewGraphs(app *ui.App, source graph.Source) *Graphs {
 	g := &Graphs{
 		app:        app,
@@ -45,8 +47,8 @@ func NewGraphs(app *ui.App, source graph.Source) *Graphs {
 		root:       newBox(ui.VBox(12)),
 		filters:    newBox(ui.HBox(12)),
 		problem:    ui.NewLabel(""),
-		powerChart: chart.NewLine("Average power (W)", formatWatts),
-		barChart:   chart.NewBars("Energy used (kWh)", formatKWh),
+		powerChart: chart.NewLine(powerTitle),
+		barChart:   chart.NewBars(energyTitle),
 		period:     graph.LastDay,
 		latest:     map[string]monitor.Status{},
 	}
@@ -56,6 +58,12 @@ func NewGraphs(app *ui.App, source graph.Source) *Graphs {
 		g.Refresh()
 	})
 	g.filters.Add(periods)
+	bars := ui.NewDropdown([]string{"Energy used", "Cost"}, ui.DropdownSelected(0))
+	bars.OnSelect(func(i int) {
+		g.costs = i == 1
+		g.draw()
+	})
+	g.filters.Add(bars)
 	g.showDevices(nil)
 
 	figures := newBox(ui.HBox(48))
@@ -73,10 +81,6 @@ func NewGraphs(app *ui.App, source graph.Source) *Graphs {
 	g.root.Add(g.filters)
 	g.root.Add(figures)
 	g.root.Add(g.problem)
-	if source == nil {
-		g.problem.SetText("There are no graphs, as readings are not being recorded.")
-		return g
-	}
 	g.root.Add(g.powerChart.Widget(), ui.Weight(1))
 	g.root.Add(g.barChart.Widget(), ui.Weight(1))
 	return g
@@ -97,9 +101,9 @@ func (g *Graphs) SetActive(active bool) {
 	g.Refresh()
 }
 
-// Update shows a new status in the figures.
-func (g *Graphs) Update(s monitor.Status) {
-	g.latest[s.Addr] = s
+// Show shows the latest status of every plug in the figures.
+func (g *Graphs) Show(plugs []monitor.Status) {
+	g.latest = byAddress(plugs)
 	g.updateFigures()
 }
 
@@ -136,7 +140,7 @@ func (g *Graphs) updateFigures() {
 // Refresh loads the charts again in the background. The old ones stay until the
 // new data arrives.
 func (g *Graphs) Refresh() {
-	if !g.active || g.source == nil {
+	if !g.active {
 		return
 	}
 	g.loads++
@@ -155,13 +159,47 @@ func (g *Graphs) Refresh() {
 			g.problem.SetText("Could not load the graphs: " + err.Error())
 			return
 		}
-		g.problem.SetText("")
 		if !slices.Equal(data.Devices, g.devices) {
 			g.showDevices(data.Devices)
 		}
-		g.powerChart.SetSlots(powerSlots(data.Power, period))
-		g.barChart.SetSlots(energySlots(data.Energy, period))
+		g.data, g.shown = data, period
+		g.draw()
 	})
+}
+
+const (
+	powerTitle  = "Average power (W)"
+	energyTitle = "Energy used (kWh)"
+	costTitle   = "Cost ($)"
+)
+
+// draw shows the loaded data.
+func (g *Graphs) draw() {
+	problem := ""
+	title, bars := energyTitle, g.data.Energy
+	switch {
+	case !g.costs:
+	case g.data.Priced:
+		title, bars = costTitle, g.data.Cost
+	case g.data.Energy != nil:
+		problem = "There are no prices yet, so this shows energy. Enter them in the Costs tab."
+	}
+	g.problem.SetText(problem)
+
+	power := slots(g.data.Power, g.shown, powerName(g.shown))
+	for i, p := range g.data.Power {
+		power[i].Text = formatWatts(p.Value)
+	}
+	g.powerChart.Show(powerTitle, power)
+
+	used := slots(bars, g.shown, energyName(g.shown))
+	for i := range used {
+		used[i].Text = formatKWh(g.data.Energy[i].Value)
+		if g.data.Priced {
+			used[i].Text += ", " + formatCost(g.data.Cost[i].Value)
+		}
+	}
+	g.barChart.Show(title, used)
 }
 
 // showDevices puts the plugs in the dropdown, which has to be replaced as its
@@ -196,16 +234,17 @@ func (g *Graphs) showDevices(devices []store.Device) {
 	g.filters.Add(g.plugs)
 }
 
-func powerSlots(points []graph.Point, r graph.Range) []chart.Slot {
-	name := "Mon 2 Jan 15:04"
+// powerName and energyName name one point or bar.
+func powerName(r graph.Range) func(time.Time) string {
+	layout := "Mon 2 Jan 15:04"
 	if r == graph.LastHour {
-		name = "15:04"
+		layout = "15:04"
 	}
-	return slots(points, r, func(t time.Time) string { return t.Format(name) })
+	return func(t time.Time) string { return t.Format(layout) }
 }
 
-func energySlots(points []graph.Point, r graph.Range) []chart.Slot {
-	return slots(points, r, func(t time.Time) string {
+func energyName(r graph.Range) func(time.Time) string {
+	return func(t time.Time) string {
 		switch r {
 		case graph.LastHour:
 			return t.Format("15:04") + " to " + t.Add(5*time.Minute).Format("15:04")
@@ -213,7 +252,7 @@ func energySlots(points []graph.Point, r graph.Range) []chart.Slot {
 			return t.Format("Mon 15:04") + " to " + t.Add(time.Hour).Format("15:04")
 		}
 		return t.Format("Mon 2 Jan")
-	})
+	}
 }
 
 // slots converts points for a chart. There is an axis label wherever a new
@@ -244,3 +283,12 @@ func slots(points []graph.Point, r graph.Range, name func(time.Time) string) []c
 }
 
 func formatKWh(v float64) string { return fmt.Sprintf("%.3f kWh", v) }
+
+// formatCost uses an extra decimal for small amounts, as a small plug can cost
+// less than a cent a day.
+func formatCost(dollars float64) string {
+	if dollars > 0 && dollars < 0.0995 {
+		return fmt.Sprintf("$%.3f", dollars)
+	}
+	return fmt.Sprintf("$%.2f", dollars)
+}
