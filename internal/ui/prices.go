@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kpfaulkner/guie/ui"
@@ -26,10 +27,13 @@ type prices struct {
 	book   price.Book
 
 	replaces  string // the date of the list being changed, or empty for a new one
+	before    string // what was entered when the list was opened
 	date      *ui.DateField
-	weekday   *priceTable
-	weekend   *priceTable
-	different *ui.Checkbox
+	seasons   []*season // in order
+	current   *season   // the one being shown
+	listBar   *ui.Container
+	seasonBar *ui.Container
+	editors   *ui.Container
 	message   *ui.Label
 }
 
@@ -77,7 +81,9 @@ func (p *prices) show(l price.List, replaces string) {
 	root.SetPadding(padding)
 	root.Add(ui.NewLabel("Prices", ui.LabelFont(ui.DefaultFont(24))))
 	if len(p.book) > 0 {
-		root.Add(p.listBar(l))
+		p.listBar = newBox(ui.HBox(12))
+		p.fillListBar(l)
+		root.Add(p.listBar)
 	}
 
 	from := newBox(ui.HBox(12))
@@ -88,71 +94,101 @@ func (p *prices) show(l price.List, replaces string) {
 	}
 	root.Add(from)
 
-	p.weekday = newPriceTable(l.Weekday)
-	p.weekend = newPriceTable(l.Weekend)
-	weekdayTitle, weekendTitle := ui.NewLabel(""), ui.NewLabel("Saturday and Sunday")
-	setWeekend := func(on bool) {
-		weekdayTitle.SetText("Every day")
-		if on {
-			weekdayTitle.SetText("Monday to Friday")
-		}
-		weekendTitle.SetVisible(on)
-		p.weekend.root.SetVisible(on)
-	}
-	p.different = ui.NewCheckbox("Different prices at weekends", ui.Checked(len(l.Weekend) > 0))
-	p.different.OnChange(func(on bool) {
-		if on && p.weekend.empty() {
-			p.weekend.copyFrom(p.weekday)
-		}
-		setWeekend(on)
-	})
-	setWeekend(p.different.IsChecked())
-	root.Add(p.different)
-
-	tables := newBox(ui.VBox(8))
-	tables.SetPadding(padding)
-	tables.Add(weekdayTitle)
-	tables.Add(p.weekday.root)
-	tables.Add(weekendTitle)
-	tables.Add(p.weekend.root)
+	p.seasonBar = newBox(ui.HBox(12))
+	root.Add(p.seasonBar)
+	p.editors = newBox(ui.VBox(8))
+	p.editors.SetPadding(padding)
 	scroll := ui.NewScrollView()
-	scroll.SetContent(tables)
+	scroll.SetContent(p.editors)
 	root.Add(scroll, ui.Weight(1))
+
+	p.seasons = nil
+	for _, s := range l.Seasons {
+		p.addSeason(s)
+	}
+	if len(p.seasons) == 0 {
+		p.addSeason(price.Season{StartsOn: newYear})
+		p.current = p.seasons[0]
+	} else {
+		p.current = p.seasons[l.SeasonAt(time.Now())]
+	}
+	p.updateSeasons()
+	p.before = p.entered()
 
 	root.Add(p.message)
 	buttons := newBox(ui.HBox(12))
 	save := ui.NewButton("Save")
 	save.OnClick(p.save)
 	cancel := ui.NewButton("Cancel", ui.ButtonFlat())
-	cancel.OnClick(p.close)
+	cancel.OnClick(func() { p.leave(p.close, nil) })
 	buttons.Add(save)
 	buttons.Add(cancel)
 	root.Add(buttons)
 	p.app.SetContent(root)
 }
 
-// listBar chooses between the lists, and adds or deletes one.
-func (p *prices) listBar(l price.List) ui.Widget {
-	bar := newBox(ui.HBox(12))
+// leave calls next, but asks first if that loses changes. keep is called if the
+// user stays, and may be nil.
+func (p *prices) leave(next, keep func()) {
+	if p.entered() == p.before {
+		next()
+		return
+	}
+	p.app.ShowConfirm("Unsaved changes", "Leave these prices without saving your changes?", func(ok bool) {
+		if ok {
+			next()
+		} else if keep != nil {
+			keep()
+		}
+	}, ui.ConfirmLabels("Discard changes", "Keep editing"), ui.ConfirmDefaultCancel())
+}
+
+// entered returns everything on the screen, to find out whether it changed.
+func (p *prices) entered() string {
+	var b strings.Builder
+	d, _ := p.date.Value()
+	b.WriteString(d.Format(price.DateLayout))
+	for _, s := range p.seasons {
+		fmt.Fprintf(&b, "\n%s %q", s.start, s.weekday.texts())
+		if s.different.IsChecked() {
+			fmt.Fprintf(&b, " %q", s.weekend.texts())
+		}
+	}
+	return b.String()
+}
+
+// fillListBar adds what chooses between the lists, and adds or deletes one.
+func (p *prices) fillListBar(l price.List) {
+	clearBox(p.listBar)
 	names := make([]string, len(p.book))
 	for i, other := range p.book {
 		names[i] = "From " + formatDate(other.StartsOn)
 	}
 	selected := slices.IndexFunc(p.book, func(o price.List) bool { return o.StartsOn == p.replaces })
 	lists := ui.NewDropdown(names, ui.DropdownSelected(selected), ui.DropdownPlaceholder("New prices"))
-	lists.OnSelect(func(i int) { p.show(p.book[i], p.book[i].StartsOn) })
-	bar.Add(lists)
+	lists.OnSelect(func(i int) {
+		if i == selected {
+			return
+		}
+		// Once the dropdown has closed its own popup.
+		p.app.Do(func() {
+			p.leave(func() { p.show(p.book[i], p.book[i].StartsOn) }, func() { p.fillListBar(l) })
+		})
+	})
+	p.listBar.Add(lists)
 	if p.replaces == "" {
-		return bar
+		return
 	}
 
 	add := ui.NewButton("New prices from...")
 	add.OnClick(func() {
-		l.StartsOn = time.Now().AddDate(0, 0, 1).Format(price.DateLayout)
-		p.show(l, "")
-		p.message.SetText("Choose the date these prices start, change them, and save.")
+		p.leave(func() {
+			l.StartsOn = time.Now().AddDate(0, 0, 1).Format(price.DateLayout)
+			p.show(l, "")
+			p.message.SetText("Choose the date these prices start, change them, and save.")
+		}, nil)
 	})
-	bar.Add(add)
+	p.listBar.Add(add)
 	remove := ui.NewButton("Delete these prices", ui.ButtonFlat())
 	remove.OnClick(func() {
 		p.app.ShowConfirm("Delete prices", "Delete the prices from "+formatDate(p.replaces)+"?", func(ok bool) {
@@ -161,8 +197,94 @@ func (p *prices) listBar(l price.List) ui.Widget {
 			}
 		}, ui.ConfirmLabels("Delete", "Cancel"), ui.ConfirmDefaultCancel())
 	})
-	bar.Add(remove)
-	return bar
+	p.listBar.Add(remove)
+}
+
+func clearBox(c *ui.Container) {
+	for _, w := range slices.Clone(c.Children()) {
+		c.Remove(w)
+	}
+}
+
+// addSeason adds a season to the screen, without showing it yet.
+func (p *prices) addSeason(s price.Season) *season {
+	n := newSeason(s, p.updateSeasons)
+	p.seasons = append(p.seasons, n)
+	return n
+}
+
+// updateSeasons shows the current season, and the dates of them all.
+func (p *prices) updateSeasons() {
+	slices.SortStableFunc(p.seasons, func(a, b *season) int { return strings.Compare(a.start, b.start) })
+	several := len(p.seasons) > 1
+	names := make([]string, len(p.seasons))
+	for i, s := range p.seasons {
+		// The next one, going round to the first, starts a day after this one ends.
+		end := shiftDay(p.seasons[(i+1)%len(p.seasons)].start, -1)
+		names[i] = formatDay(s.start) + " to " + formatDay(end)
+		s.until.SetText("until " + formatDay(end))
+	}
+	p.showCurrent()
+
+	clearBox(p.seasonBar)
+	if several {
+		p.seasonBar.Add(ui.NewLabel("Season"))
+		choose := ui.NewDropdown(names, ui.DropdownSelected(slices.Index(p.seasons, p.current)))
+		choose.OnSelect(func(i int) {
+			p.current = p.seasons[i]
+			p.showCurrent()
+		})
+		p.seasonBar.Add(choose)
+	} else {
+		p.seasonBar.Add(ui.NewLabel("Same prices all year"))
+	}
+	add := ui.NewButton("Add a season")
+	add.OnClick(p.newSeason)
+	p.seasonBar.Add(add)
+	if several {
+		remove := ui.NewButton("Remove this season", ui.ButtonFlat())
+		remove.OnClick(p.removeSeason)
+		p.seasonBar.Add(remove)
+	}
+}
+
+// showCurrent shows only the current season. The others are taken away, as hidden
+// widgets still take up space.
+func (p *prices) showCurrent() {
+	clearBox(p.editors)
+	if len(p.seasons) > 1 {
+		p.editors.Add(p.current.dates)
+	}
+	p.editors.Add(p.current.root)
+}
+
+// newSeason adds a copy of the current season, starting in the first month after
+// it in which no other season starts.
+func (p *prices) newSeason() {
+	month, _ := price.ParseDay(p.current.start)
+	month = time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.UTC)
+	for range 12 {
+		month = month.AddDate(0, 1, 0)
+		if !slices.ContainsFunc(p.seasons, func(s *season) bool { return s.start[:2] == month.Format("01") }) {
+			break
+		}
+	}
+	from := p.current
+	p.current = p.addSeason(price.Season{StartsOn: month.Format(price.DayLayout)})
+	p.current.copyFrom(from)
+	p.updateSeasons()
+	p.message.SetText("Choose the day this season starts, change its prices, and save.")
+}
+
+func (p *prices) removeSeason() {
+	i := slices.Index(p.seasons, p.current)
+	p.seasons = slices.Delete(p.seasons, i, i+1)
+	p.current = p.seasons[max(0, i-1)]
+	if len(p.seasons) == 1 {
+		p.current.setStart(newYear)
+	}
+	p.message.SetText("")
+	p.updateSeasons()
 }
 
 func (p *prices) remove() {
@@ -195,19 +317,22 @@ func (p *prices) list() (price.List, error) {
 	if d, ok := p.date.Value(); ok {
 		l.StartsOn = d.Format(price.DateLayout)
 	}
-	var err error
-	if l.Weekday, err = p.weekday.read(); err != nil {
-		return l, err
-	}
-	if p.different.IsChecked() {
-		if l.Weekend, err = p.weekend.read(); err != nil {
+	for _, s := range p.seasons {
+		read, err := s.read()
+		if err != nil {
+			p.current = s
+			p.updateSeasons()
 			return l, err
 		}
-		if len(l.Weekend) == 0 {
-			return l, errors.New("enter at least one price for weekends")
-		}
+		l.Seasons = append(l.Seasons, read)
 	}
-	return l, l.Check()
+	err := l.Check()
+	var bad *price.SeasonError
+	if errors.As(err, &bad) {
+		p.current = p.seasons[bad.Index]
+		p.updateSeasons()
+	}
+	return l, err
 }
 
 func formatDate(date string) string {
@@ -290,6 +415,15 @@ func (p *priceTable) updateEnds() {
 		}
 		r.to.SetText("to " + end)
 	}
+}
+
+// texts returns everything typed into the table.
+func (p *priceTable) texts() []string {
+	var out []string
+	for _, r := range p.rows {
+		out = append(out, r.from.Text(), r.price.Text())
+	}
+	return out
 }
 
 func (p *priceTable) empty() bool {

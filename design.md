@@ -8,28 +8,32 @@ UI package should be github.com/kpfaulkner/guie
 
 ## Milestones
 
-M0. Explore/search to determine if it is possible to integrate with the Tapo P110M Matter Smart monitor. Want to be able to get energy readings from multiple Tapo devices.
+M0 (done). Explore/search to determine if it is possible to integrate with the Tapo P110M Matter Smart monitor. Want to be able to get energy readings from multiple Tapo devices.
 
-M1. Basic skeleton (UI).
-M2. Add SQLite DB (modernc.org/sqlite) for storing readings per device so we have history. Need to determine how frequent we need to query devices.
-M3. Allow generating of graphs:
+M1 (done). Basic skeleton (UI).
+M2 (done). Add SQLite DB (modernc.org/sqlite) for storing readings per device so we have history. Need to determine how frequent we need to query devices.
+M3 (done). Allow generating of graphs:
   1) Per device, show Current, Total kWh today, Total kWh this month
   2) Across all devices, show combined current, total today, total month
   3) Allow limiting of time range...  show last hour, day, week, month
 
-M4. Background recorder on the same PC, so history has no gaps while the app is closed. Until then, readings are only recorded while the app is running. Includes saving the credentials (M5), which it needs.
-M5. Allow saving of tapo credentials. Not super concerned about security but any secure local storage options will be appreciated.
-M6. Allow user to enter time ranges and prices. For example, might specify:
+M4 (done). Background recorder on the same PC, so history has no gaps while the app is closed. Until then, readings are only recorded while the app is running. Includes saving the credentials (M5), which it needs.
+M5 (done). Allow saving of tapo credentials. Not super concerned about security but any secure local storage options will be appreciated.
+M6 (done). Allow user to enter time ranges and prices. For example, might specify:
    - between 00:00 and 05:00 the price per kWh is $0.027
    - between 5:00 and 12:00 the price per kWh is $0.051
    etc...  this way we can determine how much each device is costing us (and total)
-M7. On the graph page... allow all plugs to be displayed at once so it's easier to compare. Make "All Plugs" show every plug at the same time (graphs overlapping) but add a new "Combined" which is basically what "All Plugs" is now.
+M7 (done). On the graph page... allow all plugs to be displayed at once so it's easier to compare. Make "All Plugs" show every plug at the same time (graphs overlapping) but add a new "Combined" which is basically what "All Plugs" is now.
+
+M8 (done). Allow prices/costs to not just be weekday vs weekends... but also prices change for date ranges. eg. between 1st Jan to 30th March might be one set of prices... then April to July might be another set.   So allow the user to also define different sets of prices for different date ranges.
+M9 (done). On graph page, allow the line graph to switch between average power (W) and cost.
+M10. Support macOS, including recording in the background from login.
 
 ## Milestone designs
 
 ### M0: read energy data from multiple P110Ms
 
-**Status:** login and readings confirmed on a real P110M (firmware 1.4.1, TPAP). Remaining checks are below. Research and alternatives are in [docs/m0-findings.md](docs/m0-findings.md).
+**Status:** done. Login and readings confirmed on a real P110M (firmware 1.4.1, TPAP). Remaining checks are below. Research and alternatives are in [docs/m0-findings.md](docs/m0-findings.md).
 
 #### Approach
 
@@ -80,7 +84,7 @@ A reading combines both. If a plug supports only one, the reading contains just 
 #### Done when
 
 - [x] `tapoprobe` logs in to a real P110M using the tapo package.
-- [ ] It reads at least two plugs in the same run.
+- [x] It reads at least two plugs in the same run.
 - [ ] Power and today's energy match the Tapo app.
 - [ ] It keeps polling for an hour, including after a plug is unplugged and reconnected.
 
@@ -90,7 +94,7 @@ None. Discovery finds all three of our plugs, and all use TPAP. The one read so 
 
 ### M1: basic UI skeleton
 
-**Status:** uses real plugs by default, or simulated ones with `-sim`.
+**Status:** done. Uses real plugs by default, or simulated ones with `-sim`.
 
 Run it with `go run ./cmd/tapo`. It discovers plugs, or uses the IP addresses given as arguments.
 The login is described under M4. The `-interval` flag sets the time between readings (default 5s).
@@ -124,7 +128,7 @@ guie is pinned to a commit on `main`, as the latest tag (v0.0.3) is 18 commits b
 
 ### M2: store reading history
 
-**Status:** built and tested with simulated plugs. Remaining checks need the real plugs.
+**Status:** done. Recording confirmed on five real plugs. Remaining checks are below.
 
 #### How often to query and store
 
@@ -181,19 +185,19 @@ One-minute rows are detailed enough for the shortest graph in M3 (an hour, so 60
 
 #### Done when
 
-- [ ] Readings from all three plugs are stored each minute and are still there after a restart.
+- [x] Readings from all plugs are stored each minute and are still there after a restart.
 - [ ] A plug that changes IP address keeps its history.
 - [ ] Unplugging a plug leaves a gap, not zeros.
 
 ### M3: graphs
 
-**Status:** built and tested with simulated readings. Remaining checks need the real plugs.
+**Status:** done. Tested with simulated readings. Remaining checks need the real plugs.
 
 "Current" in the milestone means power now, in watts, not electrical current in amps.
 
 #### What is shown
 
-A Graphs tab beside the existing table, with two dropdowns: the time range, and which plug (or all plugs).
+A Graphs tab beside the existing table, with dropdowns for the time range and for which plug (or all plugs, see M7).
 
 | Part | One plug | All plugs |
 | --- | --- | --- |
@@ -250,7 +254,7 @@ guie has no chart widget, but its `CanvasWidget` is meant for this and provides 
 
 ### M4: background recorder
 
-**Status:** built and tested with simulated plugs. Remaining checks need the real plugs. It includes the saved login from M5, as a program without a window can't ask for the password.
+**Status:** done. Recording confirmed on real plugs. Remaining checks are below. It includes the saved login from M5, as a program without a window can't ask for the password.
 
 The recorder runs on the same Windows PC as the app. It's the only program that talks to the plugs. The app becomes a viewer: it shows what the recorder writes to the database.
 
@@ -340,12 +344,12 @@ Starting at login uses the `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 
 - [ ] With the checkbox off, closing the app leaves no `tapo.exe` running.
 - [ ] Ending the recorder in Task Manager while the app is open gets it started again.
 - [ ] A plug added, or given a new IP address, is picked up within about 5 minutes.
-- [ ] History recorded before M4 is still there.
+- [x] History recorded before M4 is still there.
 - [ ] It runs for a week without its memory use growing.
 
 ### M6: prices and costs
 
-**Status:** built and tested with made-up readings. Remaining checks need the real plugs and prices. Uses the history from M2, so past usage gets a cost too.
+**Status:** done. Tested with made-up readings. Remaining checks need the real plugs and prices. Uses the history from M2, so past usage gets a cost too.
 
 #### Entering prices
 
@@ -380,7 +384,7 @@ A **Costs** tab with a dropdown for the period: today, yesterday, this month or 
 | Will | 8.000 kWh | $0.32 | 40 % |
 
 - Plugs are sorted by cost, highest first. The total is above the table, as the table can be sorted.
-- The energy graph in the Graphs tab has a switch between kWh and cost, and its tooltip shows both.
+- The energy graph in the Graphs tab has a switch between kWh and cost (see M9), and its tooltip shows both.
 - Without any prices, the Costs tab shows the energy and a button to enter them.
 - Amounts show 2 decimals, or 3 below $0.10, as a small plug can cost less than a cent a day.
 
@@ -438,7 +442,7 @@ The primary key of `price` is `list_id`, `weekend` and `start_minute`.
 
 - Different prices for single days of the week. Saturday and Sunday share a table.
 - Public holidays, which count as the day of the week they fall on. Some plans charge weekend prices on them, so check the bill.
-- Seasonal prices that repeat by themselves. They can be entered as a new list when each season starts.
+- Seasonal prices that repeat by themselves, which are M8.
 - Daily supply charges, as they don't depend on any plug. The total is therefore less than the bill.
 - Solar feed-in, tiered prices that depend on how much is used, and currencies other than dollars.
 
@@ -450,3 +454,353 @@ The primary key of `price` is `list_id`, `weekend` and `start_minute`.
 - [ ] With different weekend prices, energy used late on Friday and early on Saturday gets the right price on each side of midnight, and the same for Sunday to Monday.
 - [ ] Prices starting tomorrow leave today's cost as it is.
 - [ ] Closing the recorder for an hour over a price change splits that energy between both prices.
+
+### M7: compare plugs on the graphs
+
+**Status:** done. Tested with five made-up plugs. Remaining checks need the real plugs.
+
+#### The dropdown
+
+| Choice | Shows |
+| --- | --- |
+| All plugs | Every plug at once, each in its own colour. The choice when the app starts. |
+| Combined | All plugs added up, which is what "All plugs" showed before |
+| A single plug | That plug, as before |
+
+The time range and the energy or cost switch work with all three. The figures at the top (power now, today, this month) are totals for both All plugs and Combined.
+
+#### All plugs
+
+- **Power graph:** one line per plug, drawn over each other on the same axis. Gaps break each line separately.
+- **Energy graph:** one bar per period as before, stacked, with a part for each plug. Overlapping bars would hide each other, and 5 bars side by side for each of 24 hours would be too thin to read. The full height still shows the total, so it matches Combined.
+
+A thin gap in the background colour separates the parts of a bar. Parts are stacked in the same order in every bar, with the first plug at the bottom.
+
+#### Legend
+
+A row above the graphs has a coloured mark and name for each plug, and applies to both graphs.
+
+- **Clicking a plug** hides or shows it, and its name is dimmed and crossed out while hidden. The axis then fits what's left. This matters because a heater at 2000 W flattens a 5 W plug onto the bottom line.
+- **Pointing at a plug** makes it stand out by fading the others. This also helps when two lines are close, or two colours are hard to tell apart.
+- Hidden plugs stay hidden until the app is closed, also after switching to another view. A bar's height then only covers the plugs shown.
+- If the row is too long for the window it wraps onto another line.
+
+#### Hovering
+
+One box lists every plug shown at that time, highest first, with its colour mark, name and value, and the total at the bottom. A plug without readings then is listed as "No readings". On the energy graph each value has energy and cost, as before.
+
+#### Colours
+
+| Order | Colour | Order | Colour |
+| --- | --- | --- | --- |
+| 1 | `#338ced` blue | 5 | `#e24d8b` magenta |
+| 2 | `#e76624` orange | 6 | `#0aac23` green |
+| 3 | `#00a888` aqua | 7 | `#9887ef` violet |
+| 4 | `#d28e05` yellow | 8 | `#eb6263` red |
+
+- Colours are given out in the order plugs were first recorded, so a plug keeps its colour when others are hidden, renamed or added.
+- Neighbours in this order were checked for contrast on the app's background and for colour blindness. Not every pair can be, orange and yellow above all, which is why names are always shown as well.
+- There are no more than 8 colours, as more can't be told apart. From the 9th plug on, plugs are added up as a grey "Other plugs", and can still be chosen on their own.
+- Combined and single plugs keep the current single colour.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/store` | `Devices` returns plugs in the order they were first recorded, which is the order for colours. Queries are for one plug at a time. |
+| `internal/graph` | `Data` holds a series per plug, and `Combine` adds them up. |
+| `internal/chart` | Draws several series: overlapping lines or stacked bars, faded or not, the longer hover box, and the legend. One series looks as it did before. |
+| `internal/ui` | The dropdown, the colours, and which plugs are hidden. |
+
+All plugs are loaded together, so hiding one, or switching between the views, doesn't read the database again. The database itself doesn't change.
+
+#### Not included
+
+- Remembering hidden plugs after a restart.
+- Choosing the colours.
+- Separate small graphs for each plug, each with its own axis. That would suit comparing the shape of very different loads, if hiding the big ones isn't enough.
+
+#### Done when
+
+- [ ] All plugs shows a line for each real plug, and each can be found from the legend.
+- [ ] Combined shows the same as All plugs did before.
+- [ ] Hiding the highest plug rescales the axis so that smaller ones can be read, and no colours change.
+- [ ] For any bar, the parts add up to the same bar in Combined, in energy and in cost.
+- [x] A month of five plugs loads in under a second (0.2s with made-up readings).
+
+### M8: prices for different times of the year
+
+**Status:** done. Tested with made-up prices, and the upgrade on a copy of the real database. Remaining checks need the real prices.
+
+M6 allows prices to change on a date: a price list applies from its first day until the next list starts. M8 adds prices that depend on the time of year and come back every year, without entering them again.
+
+#### Seasons
+
+A price list is split into seasons. Each season has its own prices by time of day, and its own weekend prices if they differ.
+
+| From | To | Prices |
+| --- | --- | --- |
+| 1 Jan | 31 Mar | First set |
+| 1 Apr | 31 Jul | Second set |
+| 1 Aug | 31 Dec | Third set |
+
+- Only the first day of a season is entered. **To** is worked out from the next season, and the last one runs until the first one starts again. As with times of day, that way there can't be gaps or overlaps.
+- So a year with prices for only January to March and April to July isn't possible: without a third season, the second runs until 31 December. The screen shows this, so it's easy to notice.
+- Seasons have a day and month but no year, and repeat every year.
+- A season can run over New Year, for example 1 November to 31 March.
+- A list with one season has the same prices all year, which is how every list worked before M8.
+- Two seasons can't start on the same day, and none can start on 29 February, as most years don't have one.
+
+#### Seasons or a new price list
+
+| What changes | What to use |
+| --- | --- |
+| Prices depend on the time of year | Seasons in one list |
+| The energy company changes its prices | **New prices from...**, which copies the list with all its seasons |
+| Prices for a date range that won't come back | **New prices from...** on its first day, and again on the day after it ends |
+
+Each list has its own seasons, so changing next year's prices doesn't change what this year cost.
+
+#### Entering seasons
+
+The Prices screen has a row for seasons, between the list's start date and the prices:
+
+- **One season:** the row says "Same prices all year", with an **Add a season** button.
+- **More than one:** a dropdown shows the seasons by their dates, such as "1 Apr to 31 Jul". Beside it is **Remove this season**, and above the prices is the first day of the chosen season, as a day and a month.
+- **Add a season** copies the prices being shown, as usually only some of them differ, and suggests a first day, which can be changed. The season that was already there starts on 1 January unless changed.
+- The weekend checkbox and the tables below belong to the season being shown.
+- The screen opens on the season that applies today.
+- Switching between seasons keeps what has been typed. **Save** checks and saves the whole list. If something is wrong, it goes to the season with the problem.
+- Switching to another list, or cancelling, asks first if there are unsaved changes, as there is more to lose.
+
+#### Calculating costs
+
+To find the price at a given time:
+
+1. The list: the newest one that has started by that date, as in M6.
+2. The season: the last one in that list to have started by that day of the year. Before the first season's day, it's the last season, carried over from the year before.
+3. The weekday or weekend table, and then the time of day, as in M6.
+
+- Seasons change at midnight, local time.
+- A list that starts in the middle of a season uses that season from its first day.
+- The first list also covers everything before it, with its seasons.
+- The Costs tab and the cost graph didn't need changes. A month with a change of season in it adds up both parts at their own prices.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/price` | `List` holds seasons, and each `Season` holds its first day and the weekday and weekend tables. Checking and finding a price include the season. |
+| `internal/store` | The changed table below, as migration 4. |
+| `internal/ui` | The seasons on the Prices screen. |
+
+The recorder and `internal/graph` didn't need to change.
+
+#### Tables
+
+`price` has a new column, which is also part of the primary key, after `list_id`:
+
+| Column | Meaning |
+| --- | --- |
+| `season` | First day of the season as month and day, such as `04-01` |
+
+SQLite can't change a primary key, so the migration copies the rows to a new table. Prices entered before M8 become a single season starting `01-01`, so all costs stay the same. A season always has at least one price, so it doesn't need a table of its own.
+
+#### Not included
+
+- Names for seasons, such as Summer. Their dates identify them.
+- Seasons that start on a different date each year, such as the first Sunday of April. If daylight saving matters to a plan, use the nearest fixed date.
+- Public holidays, daily supply charges and tiered prices, as in M6.
+
+#### Done when
+
+- [ ] The prices entered before M8 are still there, and last month's cost is unchanged.
+- [ ] Three seasons with different prices can be entered, and are still there after a restart.
+- [ ] Energy used on both sides of midnight at a change of season gets the right price on each side.
+- [ ] A season over New Year gives the same prices on 31 December and 1 January.
+- [ ] The same day gets the same price in two different years, without entering anything again.
+- [ ] A new price list changes its seasons from its first day on, and leaves earlier costs as they are.
+
+### M9: cost on the line graph
+
+**Status:** done. Tested with made-up readings and prices. Remaining checks need the real ones.
+
+The line graph can show cost instead of average power, for all plugs, combined or a single one, and for every time range.
+
+#### What the line shows
+
+The line shows what the plugs cost to run at that moment, in **cents per hour**: the average power times the price at that time. For example, 60 W at $0.25 per kWh is 1.5 cents per hour.
+
+| Option | Why (not) |
+| --- | --- |
+| Cents per hour (chosen) | The cost version of power. It has the same meaning in every time range, and a change of price shows as a step in the line, even if the power stays the same. |
+| Cost of each point | The numbers would depend on the range, as a point is 1 minute in the last hour but 2 hours in the last month. The bars already show the cost of each period. |
+| Running total | Always goes up, so it hides when the money is spent. Added later as another choice, see below. |
+
+Cents, not dollars, because most plugs cost well under a dollar an hour: a 6 W plug would be $0.0015.
+
+#### Choosing it
+
+Each graph has its own dropdown, directly above it in place of its title:
+
+| Graph | Choices |
+| --- | --- |
+| Line | Average power (W), Cost (cents per hour), Total cost so far ($) |
+| Bars | Energy used (kWh), Cost ($) |
+
+- The bars' dropdown was in the row at the top before M9. With both there, it wouldn't be clear which "Cost" belongs to which graph.
+- They work separately, so power can be compared with the cost of the same hours.
+- The row at the top keeps the time range and the plugs, which apply to both graphs.
+- The app starts with power and energy, as before.
+
+#### Behaviour
+
+- **Hovering** shows both power and cost, whichever is chosen, for example "60.0 W, 1.5 cents/hour". With several plugs, the box lists them all, with the total at the bottom, as in M7.
+- **Amounts** show 1 decimal, or 2 below 1 cent.
+- **Gaps** break the line in the same places as for power.
+- **Legend:** colours, hiding and fading work the same as for power.
+- **Without prices**, the graphs stay on power and energy, with a note to enter prices in the Costs tab. Once there are prices, the graph changes to cost.
+- Switching doesn't read the database again.
+
+#### Total cost so far
+
+Added after M9. The line starts from zero at the left edge of the graph and climbs to what the whole time range cost.
+
+- It is based on the plug's own kWh count, like the bars and the Costs tab, not on average power.
+- While nothing is used or recorded, the line stays flat instead of breaking. A plug's line starts at its first known use in the time range.
+- In the last week and last month, it can differ from the bars added up: the line starts at this time of day 7 or 30 days ago, and the bars at a midnight. The last day can differ in the same way, by up to an hour.
+- Hovering shows the total up to then, such as "$0.42 so far".
+
+#### Calculating it
+
+This is about cents per hour. All plugs pay the same price, so it only has to be worked out once for each point, and then multiplied by the power of each plug.
+
+A price can change in the middle of a point, for example at 07:00 in a 2-hour point. The point then uses the average price over its minutes. This assumes even use within the point, which is close enough for a line. The last point only counts the minutes up to now.
+
+The line won't match the cost bars exactly:
+
+| | Line | Bars and Costs tab |
+| --- | --- | --- |
+| Based on | Average power | The plug's own kWh count |
+| While nothing was recorded | A gap | Energy is spread over the gap (M6) |
+
+The bars and the Costs tab are the ones to compare with a bill.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/graph` | `Data` also holds the average price for each point of the line. |
+| `internal/chart` | Charts without a title of their own, as the dropdown takes its place. |
+| `internal/ui` | The two dropdowns, and the cost of each point. |
+
+`internal/price`, the database and the recorder didn't need to change.
+
+#### Not included
+
+- Remembering the choice after a restart.
+- A "Cost now" figure beside "Power now".
+- A line for the price itself.
+
+#### Done when
+
+- [ ] The line switches between power and cost for all plugs, Combined and a single plug, in every time range.
+- [ ] A point worked out by hand, from its power and the price at that time, matches the hover box.
+- [x] A steady load over a price change shows a step in the cost line, and none in the power line.
+- [x] Switching one graph leaves the other as it was.
+- [x] A month of five plugs still loads in under a second (0.2 to 0.3s with made-up readings).
+
+### M10: macOS
+
+**Status:** code written, and tested as far as possible on Windows. Not run on a Mac yet, so not done.
+
+The app already builds for macOS, but has never been run on one. This milestone makes it work there as it does on Windows.
+
+#### What is missing
+
+| Part | On macOS before M10 |
+| --- | --- |
+| Reading plugs, graphs, costs, database | Should work as they are. The database goes in `~/Library/Application Support/tapo`. |
+| Saved login | Should work. It goes in the login Keychain. |
+| Starting and stopping the recorder with the app | Written, never run |
+| Recording from login | Missing, so the checkbox is disabled |
+| Permission to reach the plugs | Not handled. See below. |
+| A program to open from Finder | Missing. The build is a bare file that opens in Terminal. |
+
+#### Permission to reach the plugs
+
+Since macOS 15, a program needs the user's permission to contact devices on the local network. That covers both finding the plugs and reading them. Without it, connections fail with "no route to host", which looks like a network fault.
+
+Commands run in Terminal don't need it, but programs started at login do. So a bare recorder could work when tried by hand, and then record nothing after a restart.
+
+Apple's advice for this is what shapes the rest of the design:
+
+- The app has to be a proper app bundle with an identifier, so that macOS can ask once and remember the answer for the app and its recorder.
+- The login entry has to name that app, using `AssociatedBundleIdentifiers`.
+- The app should be signed, as the signature is how macOS recognises it.
+
+Details are in [Apple's note TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+
+#### The app bundle
+
+`make app`, run on a Mac, builds `bin/Tapo Energy Monitor.app`, to be moved to Applications.
+
+- Its identifier is `com.github.kpfaulkner.tapo`. It must not change, or macOS treats it as another app.
+- `Info.plist` includes the reason shown when macOS asks for network permission: "Finds your Tapo plugs and reads their energy use."
+- It's signed on that Mac, by default without an Apple account ("ad hoc"). Apple only promises that the permission is remembered reliably with a certificate from Apple, so after a rebuild macOS may ask again. `make app SIGN="..."` uses a certificate instead.
+- Before replacing it with a new build, close it and stop the recorder: `"/Applications/Tapo Energy Monitor.app/Contents/MacOS/tapo" -stop`.
+- It's for use on the Mac that built it. Giving it to others would need a paid Apple developer account, which isn't included.
+
+#### Recording from login
+
+The checkbox works as on Windows. In place of the registry key, it writes a file, `~/Library/LaunchAgents/com.github.kpfaulkner.tapo.recorder.plist`, holding the same command with `RunAtLoad`. macOS runs it at the next login. Unticking the checkbox deletes the file.
+
+- **Only from the app bundle:** the checkbox stays disabled for a bare program, as the permission wouldn't work.
+- **Not while macOS runs it from a temporary place,** as it does with a downloaded app that hasn't been moved yet. The app then says to move it to Applications first.
+- **If the app is moved:** opening it corrects the path in the login entry. This is added for Windows too. It's only done if there is no program left at the old path, so opening a second copy changes nothing.
+- **macOS shows a notice** that the app added a background item. It can be switched off in System Settings, under Login Items. The app can't see that, so its checkbox stays ticked, but opening the app still starts the recorder.
+- **After a crash** it isn't restarted until the app is opened or the next login, as on Windows.
+
+#### When permission is missing
+
+If contacting the network fails with "no route to host" on macOS, the app shows: "macOS may be blocking access to your plugs. Allow Tapo Energy Monitor in System Settings, Privacy & Security, Local Network." A plug that is switched off can give the same error, so it's only shown if finding plugs fails that way, or if every plug does. The original error is in `recorder.log`.
+
+The recorder keeps trying, so it carries on once permission is given. That also avoids a known macOS bug where the question isn't shown for programs that stop straight away.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/autostart` | A macOS version that reads, writes and deletes the file. Creating and reading its text is plain code, so it's tested on every system. |
+| `internal/recorder` | The permission message. |
+| `cmd/tapo` | When the checkbox is available, and correcting a path that has moved. |
+| `build/macos` | `Info.plist` and the icon. |
+| `Makefile` | `make app`. |
+
+The database, the graphs and the prices don't need to change. Each computer has its own history, as the database isn't shared.
+
+#### Not included
+
+- Moving the history from Windows to a Mac. Copying `tapo.db` with both recorders stopped should work.
+- A menu bar icon.
+- Recording while the Mac is asleep, which includes a laptop with its lid closed. That's a gap, as on Windows.
+- Recording from login on Linux.
+
+#### Done when
+
+Without a Mac:
+
+- [x] The login file is written, read back and deleted correctly in tests, including paths with spaces.
+- [x] The message shows in the right cases, in tests with made-up errors.
+- [x] `make app` puts the app together, tried on Windows without the signing.
+- [ ] Windows works as before. The tests pass and the app runs with simulated plugs. Still to check with real ones.
+
+On a Mac:
+
+- [ ] `make app` builds and signs the app.
+- [ ] The app opens from Applications, finds the plugs after permission is given, and shows readings.
+- [ ] The login is saved, and isn't asked for the next time.
+- [ ] With the checkbox on, closing the app leaves the recorder running and still reading the plugs, with no icon in the Dock. The app opens again while it runs.
+- [ ] After a restart and login, readings are recorded without opening the app.
+- [ ] With the checkbox off, closing the app stops the recorder, and nothing starts at the next login.
+- [ ] Refusing permission shows the message, and allowing it afterwards starts the readings.

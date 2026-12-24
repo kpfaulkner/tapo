@@ -7,8 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
-	"strings"
+	"runtime"
 
 	"github.com/kpfaulkner/guie/ui"
 
@@ -19,8 +18,6 @@ import (
 	"github.com/kpfaulkner/tapo/internal/store"
 	tapoui "github.com/kpfaulkner/tapo/internal/ui"
 )
-
-const autostartName = "TapoEnergyMonitor"
 
 // application is the program with a window.
 type application struct {
@@ -93,12 +90,15 @@ func runApp(ctx context.Context, s settings) error {
 func (a *application) showWindow(ctx context.Context) {
 	if a.window == nil {
 		o := tapoui.Options{Source: a.db, Keep: a.keeps()}
+		canKeep, note := keepsFrom(runtime.GOOS, a.program)
 		if a.settings.simulate {
 			o.Note = "Simulated plugs"
 		} else {
 			o.Login = func() { a.showLogin(ctx, "") }
-			if autostart.Supported && !isGoRun(a.program) {
+			o.Note = note
+			if autostart.Supported && canKeep {
 				o.SetKeep = a.setKeep
+				a.followMove()
 			}
 		}
 		a.window = tapoui.NewWindow(a.app, o)
@@ -129,31 +129,3 @@ func (a *application) showLogin(ctx context.Context, problem string) {
 		return nil
 	}, cancel))
 }
-
-// keeps reports whether the recorder for this database is left running, which is
-// the case if it also starts at login.
-func (a *application) keeps() bool {
-	command, err := autostart.Get(autostartName)
-	if err != nil {
-		log.Print("read the login programs: ", err)
-	}
-	i := slices.Index(command, "-db")
-	return i >= 0 && i+1 < len(command) && strings.EqualFold(command[i+1], a.settings.db)
-}
-
-func (a *application) setKeep(on bool) error {
-	if !on {
-		return autostart.Remove(autostartName)
-	}
-	// The environment may be different at the next login.
-	if c, ok := creds.FromEnv(); ok {
-		if err := creds.Save(c); err != nil {
-			return err
-		}
-	}
-	return autostart.Set(autostartName, a.settings.recordCommand(a.program))
-}
-
-// isGoRun reports whether program was built by "go run", which deletes it
-// afterwards.
-func isGoRun(program string) bool { return strings.Contains(program, "go-build") }

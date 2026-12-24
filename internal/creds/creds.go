@@ -1,5 +1,6 @@
 // Package creds gets and saves the Tapo account credentials. They are saved in
-// the system's credential store: Credential Manager on Windows.
+// the system's credential store: Credential Manager on Windows, and the login
+// Keychain on macOS.
 package creds
 
 import (

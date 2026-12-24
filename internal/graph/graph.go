@@ -62,61 +62,152 @@ type Point struct {
 	OK    bool
 }
 
-// Data is what the graphs show.
-type Data struct {
-	Devices []store.Device
-	Power   []Point // average, in watts
-	Energy  []Point // used, in kWh
-	Cost    []Point // of that energy, in dollars. Never OK if there are no prices.
-	Priced  bool    // whether there are any prices
+// Series is what the graphs show of one plug, or of several combined.
+type Series struct {
+	Device store.Device
+	Power  []Point // average, in watts
+	Energy []Point // used, in kWh
+	Cost   []Point // of that energy, in dollars. Never OK if there are no prices.
+	// CostSoFar has the same periods as Power. Each is the cost in dollars from
+	// the start of the first period to the end of that one. It is OK from the first
+	// known use onwards, also while there are no readings, and never without prices.
+	CostSoFar []Point
 }
 
-// Load reads the data for one plug, or for all of them if mac is empty. Hours
-// and days are those of now's time zone.
-func Load(ctx context.Context, src Source, mac string, r Range, now time.Time) (Data, error) {
-	var d Data
-	var err error
-	if d.Devices, err = src.Devices(ctx); err != nil {
-		return Data{}, err
-	}
-	spec := ranges[r]
-	d.Power = periods(now, spec.step, int(spec.length/spec.step))
-	power, err := src.Power(ctx, mac, d.Power[0].Start, now, spec.step)
+// Data is what the graphs show. There is always a series for every plug, and
+// they all have the same periods.
+type Data struct {
+	Plugs  []Series // in the order they were first seen
+	Priced bool     // whether there are any prices
+	// PerKWh is the average price in dollars during each point of Power. It is
+	// empty if there are no prices.
+	PerKWh []float64
+}
+
+// Load reads the data for every plug. Hours and days are those of now's time
+// zone.
+func Load(ctx context.Context, src Source, r Range, now time.Time) (Data, error) {
+	devices, err := src.Devices(ctx)
 	if err != nil {
 		return Data{}, err
 	}
-	for i, mw := range power {
-		if i < len(d.Power) {
-			d.Power[i].Value, d.Power[i].OK = mw/1000, true
-		}
-	}
-
 	book, err := src.Prices(ctx)
 	if err != nil {
 		return Data{}, err
 	}
-	d.Priced = len(book) > 0
-	d.Energy = periods(now, spec.barStep, int(spec.length/spec.barStep))
-	d.Cost = slices.Clone(d.Energy)
-	err = usage(ctx, src, mac, d.Energy[0].Start, now, book, func(at time.Time, kWh, cost float64) {
-		// The last period starting at or before then.
-		i := sort.Search(len(d.Energy), func(i int) bool { return d.Energy[i].Start.After(at) }) - 1
-		d.Energy[i].Value += kWh
-		d.Energy[i].OK = true
-		d.Cost[i].Value += cost
-		d.Cost[i].OK = d.Priced
-	})
-	if err != nil {
-		return Data{}, err
+	d := Data{Priced: len(book) > 0, PerKWh: averagePrices(book, r, now)}
+	for _, device := range devices {
+		s, err := loadSeries(ctx, src, device, r, now, book)
+		if err != nil {
+			return Data{}, err
+		}
+		d.Plugs = append(d.Plugs, s)
 	}
 	return d, nil
 }
 
-// usage calls fn with all the energy used from one time to another, and its cost
-// in dollars. An empty mac means all plugs.
+// averagePrices returns the average price in dollars during each point of the
+// power graph. The price can change within one. Only the time until now counts.
+func averagePrices(book price.Book, r Range, now time.Time) []float64 {
+	if len(book) == 0 {
+		return nil
+	}
+	step := ranges[r].step
+	points := periods(now, step, int(ranges[r].length/step))
+	out := make([]float64, len(points))
+	for i, p := range points {
+		var sum price.Micro
+		minutes := 0
+		for t := p.Start; t.Before(p.Start.Add(step)) && (minutes == 0 || t.Before(now)); t = t.Add(time.Minute) {
+			perKWh, _ := book.At(t)
+			sum += perKWh
+			minutes++
+		}
+		out[i] = float64(sum) / float64(minutes) / 1e6
+	}
+	return out
+}
+
+func loadSeries(ctx context.Context, src Source, device store.Device, r Range, now time.Time, book price.Book) (Series, error) {
+	spec := ranges[r]
+	s := Series{
+		Device: device,
+		Power:  periods(now, spec.step, int(spec.length/spec.step)),
+		Energy: periods(now, spec.barStep, int(spec.length/spec.barStep)),
+	}
+	s.Cost = slices.Clone(s.Energy)
+	s.CostSoFar = slices.Clone(s.Power)
+	power, err := src.Power(ctx, device.MAC, s.Power[0].Start, now, spec.step)
+	if err != nil {
+		return Series{}, err
+	}
+	for i, mw := range power {
+		if i < len(s.Power) {
+			s.Power[i].Value, s.Power[i].OK = mw/1000, true
+		}
+	}
+	// The points and the bars don't start at the same time.
+	from := s.Energy[0].Start
+	if s.Power[0].Start.Before(from) {
+		from = s.Power[0].Start
+	}
+	priced := len(book) > 0
+	err = usage(ctx, src, device.MAC, from, now, book, func(at time.Time, kWh, cost float64) {
+		if i := periodAt(s.Energy, at); i >= 0 {
+			s.Energy[i].Value += kWh
+			s.Energy[i].OK = true
+			s.Cost[i].Value += cost
+			s.Cost[i].OK = priced
+		}
+		if i := periodAt(s.CostSoFar, at); i >= 0 {
+			s.CostSoFar[i].Value += cost
+			s.CostSoFar[i].OK = priced
+		}
+	})
+	for i := 1; i < len(s.CostSoFar); i++ {
+		before := s.CostSoFar[i-1]
+		s.CostSoFar[i].Value += before.Value
+		s.CostSoFar[i].OK = s.CostSoFar[i].OK || before.OK
+	}
+	return s, err
+}
+
+// periodAt returns the index of the last period starting at or before a time, or
+// -1 if they all start later.
+func periodAt(points []Point, at time.Time) int {
+	return sort.Search(len(points), func(i int) bool { return points[i].Start.After(at) }) - 1
+}
+
+// Combine adds up plugs from the same Data. A period has a value if any of them
+// has one.
+func Combine(plugs []Series) Series {
+	add := func(points func(Series) []Point) []Point {
+		var sum []Point
+		for _, p := range plugs {
+			if sum == nil {
+				sum = slices.Clone(points(p))
+				continue
+			}
+			for i, v := range points(p) {
+				sum[i].Value += v.Value
+				sum[i].OK = sum[i].OK || v.OK
+			}
+		}
+		return sum
+	}
+	return Series{
+		Power:     add(func(s Series) []Point { return s.Power }),
+		Energy:    add(func(s Series) []Point { return s.Energy }),
+		Cost:      add(func(s Series) []Point { return s.Cost }),
+		CostSoFar: add(func(s Series) []Point { return s.CostSoFar }),
+	}
+}
+
+// usage calls fn with all the energy a plug used from one time to another, and
+// its cost in dollars.
 func usage(ctx context.Context, src Source, mac string, from, to time.Time, book price.Book,
 	fn func(at time.Time, kWh, cost float64)) error {
-	var prev store.Total
+	var prev *store.Total
 	return src.Totals(ctx, mac, from, to, func(t store.Total) {
 		use(prev, t, to.Location(), func(at time.Time, wh float64) {
 			if at.Before(from) {
@@ -125,7 +216,7 @@ func usage(ctx context.Context, src Source, mac string, from, to time.Time, book
 			perKWh, _ := book.At(at)
 			fn(at, wh/1000, wh/1000*float64(perKWh)/1e6)
 		})
-		prev = t
+		prev = &t
 	})
 }
 
@@ -155,14 +246,14 @@ const longGap = 10 * time.Minute
 // use calls fn with the energy used between two totals, in Wh, and when. After a
 // long gap that is an estimate: it is spread evenly. The plug's count starts again
 // from zero each day, so if the app missed the change of day, what was used
-// before midnight is unknown and left out.
-func use(prev, next store.Total, loc *time.Location, fn func(at time.Time, wh float64)) {
+// before midnight is unknown and left out. prev is nil for the first reading ever.
+func use(prev *store.Total, next store.Total, loc *time.Location, fn func(at time.Time, wh float64)) {
 	at := next.Minute.In(loc)
 	y, m, d := at.Date()
 	midnight := time.Date(y, m, d, 0, 0, 0, 0, loc)
 
 	wh, from := next.TodayWh, midnight
-	if prev.DeviceID == next.DeviceID {
+	if prev != nil {
 		gap := next.Minute.Sub(prev.Minute)
 		if gap <= longGap || !prev.Minute.Before(midnight) {
 			if next.TodayWh >= prev.TodayWh {

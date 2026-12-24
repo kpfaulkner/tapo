@@ -10,29 +10,33 @@ import (
 // Prices returns every price list, oldest first.
 func (s *Store) Prices(ctx context.Context) (price.Book, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT starts_on, weekend, start_minute, microdollars
+		SELECT starts_on, season, weekend, start_minute, microdollars
 		FROM price_list JOIN price ON price.list_id = price_list.id
-		ORDER BY starts_on, weekend, start_minute`)
+		ORDER BY starts_on, season, weekend, start_minute`)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var out price.Book
 	for rows.Next() {
-		var date string
+		var date, season string
 		var weekend bool
 		var e price.Entry
-		if err := rows.Scan(&date, &weekend, &e.Start, &e.Price); err != nil {
+		if err := rows.Scan(&date, &season, &weekend, &e.Start, &e.Price); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].StartsOn != date {
 			out = append(out, price.List{StartsOn: date})
 		}
 		l := &out[len(out)-1]
+		if len(l.Seasons) == 0 || l.Seasons[len(l.Seasons)-1].StartsOn != season {
+			l.Seasons = append(l.Seasons, price.Season{StartsOn: season})
+		}
+		s := &l.Seasons[len(l.Seasons)-1]
 		if weekend {
-			l.Weekend = append(l.Weekend, e)
+			s.Weekend = append(s.Weekend, e)
 		} else {
-			l.Weekday = append(l.Weekday, e)
+			s.Weekday = append(s.Weekday, e)
 		}
 	}
 	return out, rows.Err()
@@ -65,12 +69,14 @@ func (s *Store) SavePrices(ctx context.Context, l price.List, replaces string) e
 		l.StartsOn).Scan(&id); err != nil {
 		return err
 	}
-	for weekend, table := range []price.Table{l.Weekday, l.Weekend} {
-		for _, e := range table {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO price (list_id, weekend, start_minute, microdollars) VALUES (?, ?, ?, ?)`,
-				id, weekend, e.Start, e.Price); err != nil {
-				return err
+	for _, season := range l.Seasons {
+		for weekend, table := range []price.Table{season.Weekday, season.Weekend} {
+			for _, e := range table {
+				if _, err := tx.ExecContext(ctx, `
+					INSERT INTO price (list_id, season, weekend, start_minute, microdollars) VALUES (?, ?, ?, ?, ?)`,
+					id, season.StartsOn, weekend, e.Start, e.Price); err != nil {
+					return err
+				}
 			}
 		}
 	}

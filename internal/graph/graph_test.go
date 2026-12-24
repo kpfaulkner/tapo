@@ -3,6 +3,7 @@ package graph
 import (
 	"math"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -21,7 +22,8 @@ type reading struct {
 	watts, wh int
 }
 
-func load(t *testing.T, mac string, r Range, now time.Time, readings ...reading) Data {
+// load returns the data and the series of one plug, or combined if mac is empty.
+func load(t *testing.T, mac string, r Range, now time.Time, readings ...reading) (Data, Series) {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "tapo.db"))
 	if err != nil {
@@ -34,11 +36,18 @@ func load(t *testing.T, mac string, r Range, now time.Time, readings ...reading)
 			t.Fatal(err)
 		}
 	}
-	d, err := Load(t.Context(), s, mac, r, now)
+	d, err := Load(t.Context(), s, r, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return d
+	return d, pick(d, mac)
+}
+
+func pick(d Data, mac string) Series {
+	if mac == "" {
+		return Combine(d.Plugs)
+	}
+	return d.Plugs[slices.IndexFunc(d.Plugs, func(s Series) bool { return s.Device.MAC == mac })]
 }
 
 // want checks the periods that have readings, given by start time.
@@ -71,7 +80,7 @@ func TestPeriods(t *testing.T) {
 		LastWeek:  {336, 7, at(17, 17, 0), at(24, 16, 30), at(18, 0, 0), at(24, 0, 0)},
 		LastMonth: {360, 30, at(-6, 18, 0), at(24, 16, 0), at(-5, 0, 0), at(24, 0, 0)},
 	} {
-		d := load(t, "", r, now)
+		_, d := load(t, "", r, now, reading{"a", now, 0, 0})
 		if len(d.Power) != w.points || !d.Power[0].Start.Equal(w.firstPoint) || !d.Power[w.points-1].Start.Equal(w.lastPt) {
 			t.Errorf("%s power: %d points from %v to %v", ranges[r].name, len(d.Power), d.Power[0].Start, d.Power[len(d.Power)-1].Start)
 		}
@@ -88,21 +97,21 @@ func TestCombinesPlugs(t *testing.T) {
 		{"a", at(24, 0, 5), 100, 50}, {"a", at(24, 0, 6), 200, 53}, {"b", at(24, 0, 7), 1000, 400},
 		{"a", at(24, 0, 10), 60, 60},
 	}
-	d := load(t, "", LastDay, at(24, 16, 0), readings...)
+	all, d := load(t, "", LastDay, at(24, 16, 0), readings...)
 	want(t, "power", d.Power, map[time.Time]float64{at(24, 0, 0): 0, at(24, 0, 5): 1150, at(24, 0, 10): 60})
 	want(t, "energy", d.Energy, map[time.Time]float64{at(24, 0, 0): 0.460})
-	if len(d.Devices) != 2 || d.Priced {
-		t.Errorf("devices %v, priced %t", d.Devices, d.Priced)
+	if len(all.Plugs) != 2 || all.Priced {
+		t.Errorf("%d plugs, priced %t", len(all.Plugs), all.Priced)
 	}
 	want(t, "cost without prices", d.Cost, nil)
 
-	d = load(t, "a", LastDay, at(24, 16, 0), readings...)
+	_, d = load(t, "a", LastDay, at(24, 16, 0), readings...)
 	want(t, "power of a", d.Power, map[time.Time]float64{at(24, 0, 0): 0, at(24, 0, 5): 150, at(24, 0, 10): 60})
 	want(t, "energy of a", d.Energy, map[time.Time]float64{at(24, 0, 0): 0.060})
 }
 
 func TestEnergyAcrossDays(t *testing.T) {
-	d := load(t, "a", LastWeek, at(24, 16, 0),
+	_, d := load(t, "a", LastWeek, at(24, 16, 0),
 		reading{"a", at(20, 23, 58), 0, 900}, reading{"a", at(20, 23, 59), 0, 910},
 		reading{"a", at(21, 0, 0), 0, 911}, // the plug's clock is a little slow
 		reading{"a", at(21, 0, 1), 0, 1},
@@ -117,7 +126,7 @@ func TestEnergyAcrossDays(t *testing.T) {
 
 func TestEnergyIsSpreadOverGaps(t *testing.T) {
 	// 40 Wh from 14:20 to 15:40, of which the last hour starts at 15:05.
-	d := load(t, "a", LastHour, at(24, 16, 0),
+	_, d := load(t, "a", LastHour, at(24, 16, 0),
 		reading{"a", at(24, 14, 20), 0, 500}, reading{"a", at(24, 15, 40), 0, 540})
 	w := map[time.Time]float64{at(24, 15, 40): 0.0005}
 	for minute := 5; minute < 40; minute += 5 {
@@ -126,11 +135,45 @@ func TestEnergyIsSpreadOverGaps(t *testing.T) {
 	want(t, "energy", d.Energy, w)
 
 	// The first ever reading, and one after a night without: from midnight.
-	d = load(t, "a", LastDay, at(24, 5, 0), reading{"a", at(24, 2, 59), 0, 180})
+	_, d = load(t, "a", LastDay, at(24, 5, 0), reading{"a", at(24, 2, 59), 0, 180})
 	want(t, "first energy", d.Energy, map[time.Time]float64{at(24, 0, 0): 0.060, at(24, 1, 0): 0.060, at(24, 2, 0): 0.060})
-	d = load(t, "a", LastDay, at(24, 5, 0), reading{"a", at(23, 6, 0), 0, 0}, reading{"a", at(24, 2, 59), 0, 180})
+	_, d = load(t, "a", LastDay, at(24, 5, 0), reading{"a", at(23, 6, 0), 0, 0}, reading{"a", at(24, 2, 59), 0, 180})
 	got := d.Energy[len(d.Energy)-6:] // from midnight
 	want(t, "energy after a night", got, map[time.Time]float64{at(24, 0, 0): 0.060, at(24, 1, 0): 0.060, at(24, 2, 0): 0.060})
+}
+
+func TestAveragePrices(t *testing.T) {
+	// $0.10, then $0.30 from 07:00, and $0.50 from the 24th.
+	table := price.Table{{Start: 0, Price: 100_000}, {Start: 420, Price: 300_000}}
+	book := price.Book{{StartsOn: "2026-01-01", Seasons: []price.Season{{StartsOn: "01-01", Weekday: table}}},
+		{StartsOn: "2026-12-24", Seasons: []price.Season{{StartsOn: "01-01", Weekday: price.Table{{Start: 0, Price: 500_000}}}}}}
+	for _, tt := range []struct {
+		r    Range
+		now  time.Time
+		want map[time.Time]float64
+	}{
+		{LastMonth, at(23, 9, 0), map[time.Time]float64{at(23, 4, 0): 0.1, at(23, 6, 0): 0.2, at(23, 8, 0): 0.3}},
+		{LastMonth, at(24, 9, 0), map[time.Time]float64{at(23, 22, 0): 0.3, at(24, 0, 0): 0.5}},
+		{LastMonth, at(23, 7, 20), map[time.Time]float64{at(23, 6, 0): (60*0.1 + 20*0.3) / 80}}, // only until now
+		{LastDay, at(23, 7, 0), map[time.Time]float64{at(23, 6, 55): 0.1, at(23, 7, 0): 0.3}},   // a point that just started
+		{LastHour, at(23, 7, 30), map[time.Time]float64{at(23, 6, 59): 0.1, at(23, 7, 0): 0.3}},
+	} {
+		spec := ranges[tt.r]
+		points := periods(tt.now, spec.step, int(spec.length/spec.step))
+		got := averagePrices(book, tt.r, tt.now)
+		if len(got) != len(points) {
+			t.Fatalf("%d prices for %d points", len(got), len(points))
+		}
+		for start, want := range tt.want {
+			i := slices.IndexFunc(points, func(p Point) bool { return p.Start.Equal(start) })
+			if i < 0 || math.Abs(got[i]-want) > 1e-9 {
+				t.Errorf("range %d at %v: point %d, prices %v; want %v", tt.r, start, i, got, want)
+			}
+		}
+	}
+	if got := averagePrices(nil, LastDay, at(24, 0, 0)); got != nil {
+		t.Errorf("without prices: %v", got)
+	}
 }
 
 func TestCosts(t *testing.T) {
@@ -151,11 +194,15 @@ func TestCosts(t *testing.T) {
 		save("a", at(18+i, 23, 59), 1440, 5000)
 	}
 	save("b", at(21, 23, 59), 144, 144)
-	// $0.10, then $0.20 from 12:00. At weekends $0.50. From the 21st $1.
+	// $0.10, then $0.20 from 12:00. At weekends $0.50. From the 21st, which is a new
+	// season, $1.
 	for _, l := range []price.List{
-		{StartsOn: "2026-12-19", Weekday: price.Table{{Start: 0, Price: 100_000}, {Start: 720, Price: 200_000}},
-			Weekend: price.Table{{Start: 0, Price: 500_000}}},
-		{StartsOn: "2026-12-21", Weekday: price.Table{{Start: 0, Price: 1_000_000}}},
+		{StartsOn: "2026-12-19", Seasons: []price.Season{{StartsOn: "01-01",
+			Weekday: price.Table{{Start: 0, Price: 100_000}, {Start: 720, Price: 200_000}},
+			Weekend: price.Table{{Start: 0, Price: 500_000}}}}},
+		{StartsOn: "2026-12-20", Seasons: []price.Season{
+			{StartsOn: "01-01", Weekday: price.Table{{Start: 0, Price: 500_000}}},
+			{StartsOn: "12-21", Weekday: price.Table{{Start: 0, Price: 1_000_000}}}}},
 	} {
 		if err := s.SavePrices(t.Context(), l, ""); err != nil {
 			t.Fatal(err)
@@ -188,10 +235,53 @@ func TestCosts(t *testing.T) {
 		}
 	}
 
-	// The bars add up to the same.
-	d, err := Load(t.Context(), s, "a", LastWeek, at(24, 8, 0))
+	// The line of a point covers 2 hours of the last month. It keeps the total when
+	// nothing was used, and has none before the first readings.
+	month, err := Load(t.Context(), s, LastMonth, at(24, 8, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want(t, "cost", d.Cost, map[time.Time]float64{at(18, 0, 0): friday, at(19, 0, 0): saturday, at(20, 0, 0): saturday, at(21, 0, 0): monday})
+	soFar := map[time.Time]float64{}
+	for _, p := range month.Plugs[0].Power {
+		var cost float64
+		switch since := p.Start.Add(2 * time.Hour); {
+		case !since.After(at(18, 0, 0)):
+			continue
+		case !since.After(at(18, 12, 0)):
+			cost = since.Sub(at(18, 0, 0)).Hours() * 0.06 * 0.1
+		case !since.After(at(19, 0, 0)):
+			cost = 0.072 + since.Sub(at(18, 12, 0)).Hours()*0.06*0.2
+		case !since.After(at(21, 0, 0)):
+			cost = friday + since.Sub(at(19, 0, 0)).Hours()*0.06*0.5
+		default:
+			cost = friday + 2*saturday + min(24, since.Sub(at(21, 0, 0)).Hours())*0.06
+		}
+		soFar[p.Start] = cost
+	}
+	want(t, "cost so far", pick(month, "a").CostSoFar, soFar)
+	both := pick(month, "").CostSoFar
+	if last := both[len(both)-1]; !last.OK || math.Abs(last.Value-(friday+2*saturday+monday+0.144)) > 1e-9 {
+		t.Errorf("both plugs so far: %+v", last)
+	}
+	// It starts from zero at the first point, not at the first bar.
+	partly, err := Load(t.Context(), s, LastWeek, at(28, 15, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := pick(partly, "a")
+	from := line.Power[0].Start // on the 21st
+	left := at(22, 0, 0).Sub(from).Hours() * 0.06
+	if last := line.CostSoFar[len(line.CostSoFar)-1]; from.Day() != 21 || math.Abs(last.Value-left) > 1e-9 {
+		t.Errorf("from %v: got %v, want %v", from, last.Value, left)
+	}
+	if line.Energy[0].OK {
+		t.Error("the first bar has energy from before it")
+	}
+
+	// The bars add up to the same.
+	data, err := Load(t.Context(), s, LastWeek, at(24, 8, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, "cost", pick(data, "a").Cost, map[time.Time]float64{at(18, 0, 0): friday, at(19, 0, 0): saturday, at(20, 0, 0): saturday, at(21, 0, 0): monday})
 }

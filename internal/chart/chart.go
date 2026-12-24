@@ -1,9 +1,11 @@
-// Package chart draws line and bar charts of a single series on a guie canvas.
+// Package chart draws line and bar charts on a guie canvas.
 package chart
 
 import (
+	"cmp"
 	"image/color"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/kpfaulkner/guie/geom"
@@ -21,32 +23,46 @@ const (
 
 // Slot is one position along the horizontal axis.
 type Slot struct {
-	Tick  string // axis label, or empty for none
-	Name  string // shown when hovering, with Text
-	Text  string // the value in words
+	Tick string // axis label, or empty for none
+	Name string // shown when hovering
+}
+
+// Value is the value of a series in one slot.
+type Value struct {
 	Value float64
-	OK    bool // false if there is no data, which leaves a gap
+	Text  string // the value in words, shown when hovering
+	OK    bool   // false if there is no data, which leaves a gap
+}
+
+// Series is a line, or a part of every bar.
+type Series struct {
+	Name   string
+	Colour color.Color // nil means the theme's accent colour
+	Values []Value     // one for each slot
 }
 
 // Chart is a chart widget. It must only be used from the UI goroutine.
 type Chart struct {
 	canvas *ui.CanvasWidget
-	title  string
 	bars   bool
 	slots  []Slot
+	series []Series
+	total  []Value
+	empty  string // shown when there are no values
+	strong string // the name of the series that stands out, if any
 	mouse  geom.Point
 
-	titleFont, font render.FontFace
+	bigFont, font render.FontFace
 }
 
-// NewLine returns a line chart.
-func NewLine(title string) *Chart { return newChart(title, false) }
+// NewLine returns a line chart. Charts have no title of their own.
+func NewLine() *Chart { return newChart(false) }
 
 // NewBars returns a bar chart.
-func NewBars(title string) *Chart { return newChart(title, true) }
+func NewBars() *Chart { return newChart(true) }
 
-func newChart(title string, bars bool) *Chart {
-	c := &Chart{title: title, bars: bars, titleFont: ui.DefaultFont(14), font: ui.DefaultFont(12)}
+func newChart(bars bool) *Chart {
+	c := &Chart{bars: bars, bigFont: ui.DefaultFont(14), font: ui.DefaultFont(12)}
 	c.canvas = ui.NewCanvasWidget(c.draw, ui.CanvasMinSize(240, 130), ui.CanvasOnEvent(func(ev *ui.Event) bool {
 		if ev.Type == ui.EventPointerEnter || ev.Type == ui.EventPointerMove {
 			c.mouse = ev.Pos
@@ -59,10 +75,58 @@ func newChart(title string, bars bool) *Chart {
 // Widget returns the widget to show.
 func (c *Chart) Widget() ui.Widget { return c.canvas }
 
-// Show replaces the title and the data.
-func (c *Chart) Show(title string, slots []Slot) {
-	c.title, c.slots = title, slots
+// Show replaces the data. Lines are drawn over each other and bars
+// are stacked, the first series at the bottom. total is shown when hovering if
+// there are several series. empty is shown if there are no values.
+func (c *Chart) Show(slots []Slot, series []Series, total []Value, empty string) {
+	c.slots, c.series, c.total, c.empty = slots, series, total, empty
 	c.canvas.Invalidate()
+}
+
+// Highlight makes the series with the given name stand out by fading the others.
+// An empty name ends that.
+func (c *Chart) Highlight(name string) {
+	c.strong = name
+	c.canvas.Invalidate()
+}
+
+func (c *Chart) colour(s Series) color.Color {
+	colour := s.Colour
+	if colour == nil {
+		colour = c.canvas.ColourOf(ui.RoleAccent)
+	}
+	if c.strong != "" && c.strong != s.Name {
+		return blend(colour, c.canvas.ColourOf(ui.RoleBackground), 0.8)
+	}
+	return colour
+}
+
+// blend returns a colour the given part of the way from a to b.
+func blend(a, b color.Color, part float64) color.Color {
+	r1, g1, b1, _ := a.RGBA()
+	r2, g2, b2, _ := b.RGBA()
+	mix := func(x, y uint32) uint8 { return uint8((float64(x)*(1-part) + float64(y)*part) / 257) }
+	return color.RGBA{R: mix(r1, r2), G: mix(g1, g2), B: mix(b1, b2), A: 0xff}
+}
+
+// highest returns the highest value to fit on the axis. ok is false if there are
+// no values.
+func (c *Chart) highest() (v float64, ok bool) {
+	for i := range c.slots {
+		sum := 0.0
+		for _, s := range c.series {
+			if !s.Values[i].OK {
+				continue
+			}
+			ok = true
+			if !c.bars {
+				sum = 0
+			}
+			sum += s.Values[i].Value
+			v = max(v, sum)
+		}
+	}
+	return v, ok
 }
 
 // plot is where the data goes, and how it is scaled.
@@ -75,19 +139,12 @@ func (p plot) x(i int) float64     { return p.X + (float64(i)+0.5)*p.slotWidth }
 func (p plot) y(v float64) float64 { return p.Y + p.H*(1-v/p.top) }
 
 func (c *Chart) draw(cv render.Canvas, b geom.Rect) {
-	text, muted := c.canvas.ColourOf(ui.RoleText), c.canvas.ColourOf(ui.RoleTextMuted)
-	cv.DrawText(c.title, b.Min(), c.titleFont, text)
+	muted := c.canvas.ColourOf(ui.RoleTextMuted)
 
-	highest, any := 0.0, false
-	for _, s := range c.slots {
-		if s.OK {
-			highest, any = max(highest, s.Value), true
-		}
-	}
-	if !any {
-		const msg = "No readings in this period"
-		size, mid := cv.MeasureText(msg, c.font), b.Center()
-		cv.DrawText(msg, geom.Point{X: mid.X - size.W/2, Y: mid.Y - size.H/2}, c.font, muted)
+	highest, ok := c.highest()
+	if !ok {
+		size, mid := cv.MeasureText(c.empty, c.font), b.Center()
+		cv.DrawText(c.empty, geom.Point{X: mid.X - size.W/2, Y: mid.Y - size.H/2}, c.font, muted)
 		return
 	}
 
@@ -99,9 +156,8 @@ func (c *Chart) draw(cv render.Canvas, b geom.Rect) {
 		labelWidth = max(labelWidth, cv.MeasureText(labels[i], c.font).W)
 	}
 	lineHeight := cv.MeasureText("0", c.font).H
-	titleHeight := cv.MeasureText(c.title, c.titleFont).H
 	p := plot{top: float64(count) * step}
-	p.X, p.Y = b.X+labelWidth+gap, b.Y+titleHeight+gap+lineHeight/2
+	p.X, p.Y = b.X+labelWidth+gap, b.Y+lineHeight/2
 	p.W, p.H = b.Max().X-p.X, b.Max().Y-lineHeight-gap/2-p.Y
 	if p.W <= 0 || p.H <= 0 {
 		return
@@ -124,7 +180,7 @@ func (c *Chart) draw(cv render.Canvas, b geom.Rect) {
 	if c.bars {
 		c.drawBars(cv, p, hover)
 	} else {
-		c.drawLine(cv, p, hover)
+		c.drawLines(cv, p, hover)
 	}
 	if hover >= 0 {
 		c.drawTooltip(cv, p, hover)
@@ -159,19 +215,46 @@ func (c *Chart) drawTicks(cv render.Canvas, p plot, colour color.Color) {
 	}
 }
 
-func (c *Chart) drawLine(cv render.Canvas, p plot, hover int) {
-	colour := c.canvas.ColourOf(ui.RoleAccent)
-	at := func(i int) geom.Point { return geom.Point{X: p.x(i), Y: p.y(c.slots[i].Value)} }
+func (c *Chart) drawLines(cv render.Canvas, p plot, hover int) {
 	if hover >= 0 {
 		x := p.x(hover)
 		cv.DrawLine(geom.Point{X: x, Y: p.Y}, geom.Point{X: x, Y: p.Y + p.H}, c.canvas.ColourOf(ui.RoleTextMuted), 1)
 	}
-	for i, s := range c.slots {
-		if !s.OK {
+	// The one that stands out goes on top.
+	order := slices.Clone(c.series)
+	slices.SortStableFunc(order, func(a, b Series) int {
+		switch c.strong {
+		case a.Name:
+			return 1
+		case b.Name:
+			return -1
+		}
+		return 0
+	})
+	for _, s := range order {
+		c.drawLine(cv, p, s)
+	}
+	if hover < 0 {
+		return
+	}
+	for _, s := range order {
+		if v := s.Values[hover]; v.OK {
+			at := geom.Point{X: p.x(hover), Y: p.y(v.Value)}
+			cv.FillCircle(at, 6, c.canvas.ColourOf(ui.RoleBackground))
+			cv.FillCircle(at, 4, c.colour(s))
+		}
+	}
+}
+
+func (c *Chart) drawLine(cv render.Canvas, p plot, s Series) {
+	colour := c.colour(s)
+	at := func(i int) geom.Point { return geom.Point{X: p.x(i), Y: p.y(s.Values[i].Value)} }
+	for i, v := range s.Values {
+		if !v.OK {
 			continue
 		}
-		before := i > 0 && c.slots[i-1].OK
-		after := i+1 < len(c.slots) && c.slots[i+1].OK
+		before := i > 0 && s.Values[i-1].OK
+		after := i+1 < len(s.Values) && s.Values[i+1].OK
 		switch {
 		case before:
 			cv.DrawLine(at(i-1), at(i), colour, lineWidth)
@@ -180,50 +263,128 @@ func (c *Chart) drawLine(cv render.Canvas, p plot, hover int) {
 			cv.FillCircle(at(i), lineWidth, colour) // alone, so there is no line
 		}
 	}
-	if hover >= 0 && c.slots[hover].OK {
-		cv.FillCircle(at(hover), 6, c.canvas.ColourOf(ui.RoleBackground))
-		cv.FillCircle(at(hover), 4, colour)
-	}
 }
 
 func (c *Chart) drawBars(cv render.Canvas, p plot, hover int) {
 	// Whole pixels keep the edges sharp.
 	width := max(1, math.Floor(min(maxBarWidth, p.slotWidth-barGap)))
-	for i, s := range c.slots {
-		if !s.OK || s.Value <= 0 {
-			continue
+	if hover >= 0 && len(c.series) > 1 {
+		cv.FillRect(geom.Rect{X: p.x(hover) - p.slotWidth/2, Y: p.Y, W: p.slotWidth, H: p.H}, c.canvas.ColourOf(ui.RoleSurface))
+	}
+	for i := range c.slots {
+		last := -1 // the part at the end of the bar
+		for n, s := range c.series {
+			if s.Values[i].OK && s.Values[i].Value > 0 {
+				last = n
+			}
 		}
-		colour := c.canvas.ColourOf(ui.RoleAccent)
-		if i == hover {
-			colour = c.canvas.ColourOf(ui.RoleText)
-		}
-		top := p.y(s.Value)
-		r := geom.Rect{X: math.Round(p.x(i) - width/2), Y: top, W: width, H: p.Y + p.H - top}
-		if r.H <= barRadius || width <= 2*barRadius {
+		sum := 0.0
+		for n, s := range c.series {
+			v := s.Values[i]
+			if !v.OK || v.Value <= 0 {
+				continue
+			}
+			bottom := p.y(sum)
+			if sum > 0 {
+				// A gap between parts, unless that would hide a small one.
+				bottom -= min(barGap, (p.y(sum)-p.y(sum+v.Value))/2)
+			}
+			sum += v.Value
+			colour := c.colour(s)
+			if i == hover && len(c.series) == 1 {
+				colour = c.canvas.ColourOf(ui.RoleText)
+			}
+			top := p.y(sum)
+			r := geom.Rect{X: math.Round(p.x(i) - width/2), Y: top, W: width, H: bottom - top}
+			if n != last || r.H <= barRadius || width <= 2*barRadius {
+				cv.FillRect(r, colour)
+				continue
+			}
+			cv.FillRoundRect(r, barRadius, colour)
+			r.Y, r.H = r.Y+r.H-barRadius, barRadius // only the end is rounded
 			cv.FillRect(r, colour)
-			continue
 		}
-		cv.FillRoundRect(r, barRadius, colour)
-		r.Y, r.H = r.Y+r.H-barRadius, barRadius // square at the axis
-		cv.FillRect(r, colour)
 	}
 }
 
-func (c *Chart) drawTooltip(cv render.Canvas, p plot, i int) {
-	s := c.slots[i]
-	value := "No readings"
-	if s.OK {
-		value = s.Text
+// row is a line of the box shown when hovering.
+type row struct {
+	mark        color.Color // nil for none
+	name, value string
+}
+
+func valueText(v Value) string {
+	if !v.OK {
+		return "No readings"
 	}
-	v, n := cv.MeasureText(value, c.titleFont), cv.MeasureText(s.Name, c.font)
-	box := geom.Rect{X: p.x(i) + 2*gap, Y: p.Y, W: max(v.W, n.W) + 2*gap, H: v.H + n.H + 2*gap}
+	return v.Text
+}
+
+func (c *Chart) drawTooltip(cv render.Canvas, p plot, i int) {
+	text, muted := c.canvas.ColourOf(ui.RoleText), c.canvas.ColourOf(ui.RoleTextMuted)
+	if len(c.series) == 1 {
+		value, name := valueText(c.series[0].Values[i]), c.slots[i].Name
+		v, n := cv.MeasureText(value, c.bigFont), cv.MeasureText(name, c.font)
+		box := c.drawBox(cv, p, i, max(v.W, n.W), v.H+n.H)
+		cv.DrawText(value, box.Min(), c.bigFont, text)
+		cv.DrawText(name, geom.Point{X: box.X, Y: box.Y + v.H}, c.font, muted)
+		return
+	}
+
+	// Highest first, and those without readings last.
+	order := slices.Clone(c.series)
+	key := func(s Series) float64 {
+		if !s.Values[i].OK {
+			return -1
+		}
+		return s.Values[i].Value
+	}
+	slices.SortStableFunc(order, func(a, b Series) int { return cmp.Compare(key(b), key(a)) })
+	rows := []row{{name: c.slots[i].Name}}
+	for _, s := range order {
+		rows = append(rows, row{c.colour(s), s.Name, valueText(s.Values[i])})
+	}
+	rows = append(rows, row{name: "Total", value: valueText(c.total[i])})
+
+	const mark = 12
+	var names, values float64
+	for n, r := range rows {
+		if n > 0 { // the heading spans both columns
+			names = max(names, cv.MeasureText(r.name, c.font).W)
+			values = max(values, cv.MeasureText(r.value, c.font).W)
+		}
+	}
+	line := cv.MeasureText("0", c.font).H + 2
+	width := max(mark+gap+names+2*gap+values, cv.MeasureText(rows[0].name, c.font).W)
+	box := c.drawBox(cv, p, i, width, line*float64(len(rows)))
+	for n, r := range rows {
+		y := box.Y + float64(n)*line
+		x := box.X
+		if n > 0 {
+			x += mark + gap
+		}
+		if r.mark != nil {
+			cv.DrawLine(geom.Point{X: box.X, Y: y + line/2}, geom.Point{X: box.X + mark, Y: y + line/2}, r.mark, 3)
+		}
+		cv.DrawText(r.name, geom.Point{X: x, Y: y}, c.font, muted)
+		w := cv.MeasureText(r.value, c.font).W
+		cv.DrawText(r.value, geom.Point{X: box.X + box.W - w, Y: y}, c.font, text)
+	}
+}
+
+// drawBox draws the box shown when hovering over slot i, beside it, and returns
+// the space inside.
+func (c *Chart) drawBox(cv render.Canvas, p plot, i int, w, h float64) geom.Rect {
+	box := geom.Rect{X: p.x(i) + 2*gap, Y: p.Y, W: w + 2*gap, H: h + 2*gap}
 	if box.X+box.W > p.X+p.W {
 		box.X = p.x(i) - 2*gap - box.W
 	}
+	// A long list may need the space above and below the plot.
+	b := c.canvas.Bounds()
+	box.Y = max(b.Y, min(box.Y, b.Max().Y-box.H))
 	cv.FillRoundRect(box, barRadius, c.canvas.ColourOf(ui.RoleSurface))
 	cv.StrokeRoundRect(box, barRadius, c.canvas.ColourOf(ui.RoleBorder), 1)
-	cv.DrawText(value, geom.Point{X: box.X + gap, Y: box.Y + gap}, c.titleFont, c.canvas.ColourOf(ui.RoleText))
-	cv.DrawText(s.Name, geom.Point{X: box.X + gap, Y: box.Y + gap + v.H}, c.font, c.canvas.ColourOf(ui.RoleTextMuted))
+	return box.Inset(geom.UniformInsets(gap))
 }
 
 // scale returns a round step for the vertical axis and how many steps are needed

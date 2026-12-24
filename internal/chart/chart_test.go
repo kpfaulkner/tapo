@@ -2,50 +2,163 @@ package chart
 
 import (
 	"fmt"
+	"image/color"
+	"slices"
 	"testing"
 
 	"github.com/kpfaulkner/guie/guitest"
 	"github.com/kpfaulkner/guie/theme"
+	"github.com/kpfaulkner/guie/ui"
 )
 
-func slots(values ...float64) []Slot {
-	out := make([]Slot, len(values))
-	for i, v := range values {
-		out[i] = Slot{Name: fmt.Sprintf("slot %d", i), Text: fmt.Sprintf("%.0f W", v), Value: v, OK: v >= 0}
+func values(numbers ...float64) []Value {
+	out := make([]Value, len(numbers))
+	for i, v := range numbers {
+		out[i] = Value{Text: fmt.Sprintf("%.0f W", v), Value: v, OK: v >= 0}
 	}
 	return out
 }
 
-func show(c *Chart, s []Slot) *guitest.Harness {
+// show shows a series for each list of values, named A, B and so on.
+func show(c *Chart, lists ...[]Value) *guitest.Harness {
 	h := guitest.New(600, 300)
 	h.SetContent(c.Widget())
-	c.Show("Title", s)
+	slots := make([]Slot, len(lists[0]))
+	for i := range slots {
+		slots[i].Name = fmt.Sprintf("slot %d", i)
+	}
+	var series []Series
+	for i, l := range lists {
+		s := Series{Name: string(rune('A' + i)), Values: l}
+		if len(lists) > 1 {
+			s.Colour = colours[i]
+		}
+		series = append(series, s)
+	}
+	total := values(make([]float64, len(slots))...)
+	for i := range total {
+		total[i].Text = "the total"
+	}
+	c.Show(slots, series, total, "Nothing here")
 	return h
 }
 
-func TestGapsBreakTheLine(t *testing.T) {
-	rec := show(NewLine("Power"), slots(10, 20, -1, 30, 40, 50)).Step()
+var colours = []color.Color{color.RGBA{R: 200, A: 255}, color.RGBA{G: 200, A: 255}, color.RGBA{B: 200, A: 255}}
+
+func countLines(rec *guitest.Recording, colour color.Color) int {
 	n := 0
 	for _, op := range rec.OpsOfKind(guitest.OpDrawLine) {
-		if op.Colour == theme.DefaultPalette().Accent {
+		if op.Colour == colour {
 			n++
 		}
 	}
-	if n != 3 { // 10-20, 30-40 and 40-50
+	return n
+}
+
+func TestGapsBreakTheLine(t *testing.T) {
+	rec := show(NewLine(), values(10, 20, -1, 30, 40, 50)).Step()
+	if n := countLines(rec, theme.DefaultPalette().Accent); n != 3 { // 10-20, 30-40 and 40-50
 		t.Errorf("got %d line segments, want 3", n)
 	}
 }
 
 func TestBarsSkipMissingAndZero(t *testing.T) {
-	rec := show(NewBars("Energy"), slots(10, 0, -1, 30)).Step()
+	rec := show(NewBars(), values(10, 0, -1, 30)).Step()
 	if n := rec.Count(guitest.OpFillRoundRect); n != 2 {
 		t.Errorf("got %d bars, want 2", n)
 	}
 }
 
+func TestLinesOverlap(t *testing.T) {
+	c := NewLine()
+	h := show(c, values(10, 20, 30), values(300, -1, 100))
+	rec := h.Step()
+	if a, b := countLines(rec, colours[0]), countLines(rec, colours[1]); a != 2 || b != 0 {
+		t.Errorf("got %d and %d segments, want 2 and 0", a, b)
+	}
+	if !rec.HasText("300") || rec.HasText("400") { // the axis fits the highest, not the sum
+		t.Errorf("texts %q", rec.Texts())
+	}
+	c.Highlight("B")
+	if n := countLines(h.Step(), colours[0]); n != 0 {
+		t.Errorf("A is not faded: %d segments", n)
+	}
+	c.Highlight("")
+	if n := countLines(h.Step(), colours[0]); n != 2 {
+		t.Errorf("A is still faded: %d segments", n)
+	}
+}
+
+func TestBarsStack(t *testing.T) {
+	rec := show(NewBars(), values(100, 100), values(-1, 0), values(200, 300)).Step()
+	if !rec.HasText("400") { // the axis fits the sum
+		t.Errorf("texts %q", rec.Texts())
+	}
+	// The top part is above the bottom one, with a gap.
+	bottom, top := rec.FillsOfColour(colours[0]), rec.FillsOfColour(colours[2])
+	if len(bottom) != 2 || len(top) != 4 || len(rec.FillsOfColour(colours[1])) != 0 { // a rounded part takes two
+		t.Fatalf("got %d bottom and %d top fills", len(bottom), len(top))
+	}
+	end := 0.0
+	for _, r := range top[:2] {
+		end = max(end, r.Y+r.H)
+	}
+	if gap := bottom[0].Y - end; gap < 1.9 || gap > 2.1 {
+		t.Errorf("gap of %v, want 2", gap)
+	}
+}
+
+func TestHoverListsHighestFirst(t *testing.T) {
+	h := show(NewLine(), values(10, 10), values(-1, 10), values(30, 10))
+	h.MoveMouse(150, 150)
+	rec := h.Step()
+	var got []string
+	for _, s := range rec.Texts() {
+		switch s {
+		case "A", "B", "C", "10 W", "30 W", "No readings", "Total", "the total", "slot 0":
+			got = append(got, s)
+		}
+	}
+	want := []string{"slot 0", "C", "30 W", "A", "10 W", "B", "No readings", "Total", "the total"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestLegend(t *testing.T) {
+	h := guitest.New(200, 300)
+	var clicked, pointed []string
+	l := NewLegend(h.App, func(k string) { clicked = append(clicked, k) }, func(n string) { pointed = append(pointed, n) })
+	box := ui.NewContainer()
+	box.SetLayout(ui.VBox(0))
+	box.Add(l)
+	h.SetContent(box)
+	l.SetItems([]Item{{Key: "1", Name: "Living room", Colour: colours[0]}, {Key: "2", Name: "Garage", Colour: colours[1], Hidden: true},
+		{Key: "3", Name: "Office", Colour: colours[2]}})
+	h.Step()
+	if h.Step(); l.lines < 2 || l.Bounds().H < l.MinSize().H {
+		t.Errorf("%d lines in a height of %v, want it to wrap", l.lines, l.Bounds().H)
+	}
+	places, _ := l.places()
+	for _, p := range places {
+		h.Click(p.Center().X, p.Center().Y)
+	}
+	h.MoveMouse(100, 290).Step()
+	if !slices.Equal(clicked, []string{"1", "2", "3"}) {
+		t.Errorf("clicked %q", clicked)
+	}
+	if want := []string{"Living room", "", "Office", ""}; !slices.Equal(pointed, want) {
+		t.Errorf("pointed at %q, want %q", pointed, want)
+	}
+	l.SetVisible(false)
+	if h.Step(); l.Bounds().H != 0 {
+		t.Errorf("takes up %v while hidden", l.Bounds().H)
+	}
+}
+
 func TestHoverShowsValue(t *testing.T) {
-	c := NewLine("Power")
-	h := show(c, slots(10, -1))
+	c := NewLine()
+	h := show(c, values(10, -1))
 	if rec := h.Step(); rec.HasText("10 W") {
 		t.Error("value shown without hovering")
 	}
@@ -60,8 +173,8 @@ func TestHoverShowsValue(t *testing.T) {
 }
 
 func TestEmpty(t *testing.T) {
-	for _, s := range [][]Slot{nil, slots(-1, -1)} {
-		if rec := show(NewBars("Energy"), s).Step(); !rec.HasText("No readings in this period") {
+	for _, v := range [][]Value{nil, values(-1, -1)} {
+		if rec := show(NewBars(), v).Step(); !rec.HasText("Nothing here") {
 			t.Errorf("texts %q", rec.Texts())
 		}
 	}

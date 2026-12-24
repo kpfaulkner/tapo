@@ -18,6 +18,11 @@ PLATFORMS := windows-amd64 windows-arm64 linux-amd64 linux-arm64 darwin-amd64 da
 HOST_GOOS := $(shell go env GOOS)
 HOST_GOARCH := $(shell go env GOARCH)
 
+# The macOS app. SIGN is the certificate to sign it with. "-" needs none, but then
+# macOS may ask for permission again after every build.
+APP := $(BIN_DIR)/Tapo Energy Monitor.app
+SIGN ?= -
+
 # Extra arguments for run and probe, e.g. make run ARGS="-interval 5s".
 ARGS ?=
 
@@ -29,7 +34,7 @@ $(foreach c,$(COMMANDS),CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) go build $(if $(filt
 )
 endef
 
-.PHONY: all help build build-all windows linux darwin macos $(PLATFORMS) run probe discover test vet lint fmt check clean
+.PHONY: all help app build build-all windows linux darwin macos $(PLATFORMS) run probe discover test vet lint fmt check clean
 
 all: build
 
@@ -39,6 +44,7 @@ help:
 	@echo "make windows        build for Windows, amd64 and arm64"
 	@echo "make linux          build for Linux, amd64 and arm64"
 	@echo "make macos          build for macOS, amd64 (Intel) and arm64 (Apple Silicon)"
+	@echo "make app            build the macOS app into $(BIN_DIR)/, on a Mac only"
 	@echo "make <os>-<arch>    build for one of: $(PLATFORMS)"
 	@echo "make run            run the desktop app"
 	@echo "make probe          read real plugs from the command line"
@@ -62,6 +68,15 @@ macos: darwin
 
 $(PLATFORMS):
 	$(call build,$(word 1,$(subst -, ,$@)),$(word 2,$(subst -, ,$@)),$(BIN_DIR)/$@)
+
+app:
+	@test "$(HOST_GOOS)" = darwin || { echo "make app only works on a Mac, which has to sign the app"; exit 1; }
+	rm -rf "$(APP)"
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
+	CGO_ENABLED=0 go build -o "$(APP)/Contents/MacOS/tapo" ./cmd/tapo
+	cp build/macos/Info.plist "$(APP)/Contents/"
+	cp build/macos/AppIcon.icns "$(APP)/Contents/Resources/"
+	codesign --force --sign "$(SIGN)" "$(APP)"
 
 run:
 	go run ./cmd/tapo $(ARGS)

@@ -3,12 +3,15 @@ package recorder
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -130,6 +133,41 @@ func TestFollowsPlugsToNewAddresses(t *testing.T) {
 	find("1=a, 2=b", Plug{"a", "1"})                 // b did not answer
 	find("1=b, 2=a", Plug{"a", "2"}, Plug{"b", "1"}) // swapped
 	find("1=c, 2=a", Plug{"c", "1"})                 // b is gone and c has its address
+}
+
+func TestSaysWhenMacOSMayBlockPlugs(t *testing.T) {
+	defer func(was string) { goos = was }(goos)
+	noRoute := fmt.Errorf("login: %w", errors.Join(errors.New("TPAP"), &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.EHOSTUNREACH)}))
+	polled := func(errs ...error) map[string]*polling {
+		polls := map[string]*polling{}
+		for i, err := range errs {
+			p := &polling{}
+			p.blocked.Store(maybeBlocked(err))
+			polls[fmt.Sprint(i)] = p
+		}
+		return polls
+	}
+	for _, tt := range []struct {
+		name, goos string
+		find       error
+		plugs      []error
+		blocked    bool
+	}{
+		{"cannot search", "darwin", noRoute, nil, true},
+		{"cannot search on Windows", "windows", noRoute, nil, false},
+		{"another problem", "darwin", errors.New("no network"), nil, false},
+		{"none found", "darwin", nil, nil, false},
+		{"no plug can be reached", "darwin", nil, []error{noRoute, noRoute}, true},
+		{"one plug is off", "darwin", nil, []error{noRoute, nil}, false},
+		{"all off on Windows", "windows", nil, []error{noRoute}, false},
+	} {
+		goos = tt.goos
+		r := &recorder{polls: polled(tt.plugs...), Config: Config{Log: log.New(io.Discard, "", 0)}}
+		r.found(t.Context(), nil, tt.find)
+		if got := r.message(); (got == blockedMessage) != tt.blocked {
+			t.Errorf("%s: %q", tt.name, got)
+		}
+	}
 }
 
 func TestLock(t *testing.T) {

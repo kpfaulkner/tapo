@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/kpfaulkner/tapo/internal/history"
@@ -30,6 +32,15 @@ const (
 	findIntervalMissing = time.Minute
 	findIntervalNone    = 15 * time.Second
 )
+
+// Shown when macOS seems to refuse access to the local network. It reports that
+// as "no route to host", the same as for a device that is not there.
+const blockedMessage = "macOS may be blocking access to your plugs. Allow Tapo Energy Monitor in " +
+	"System Settings, Privacy & Security, Local Network."
+
+var goos = runtime.GOOS // replaced in tests
+
+func maybeBlocked(err error) bool { return goos == "darwin" && errors.Is(err, syscall.EHOSTUNREACH) }
 
 // Plug is where a plug was found. Key stays the same when its address changes.
 type Plug struct {
@@ -56,6 +67,7 @@ type recorder struct {
 
 	mu                       sync.Mutex
 	findProblem, saveProblem string
+	findBlocked              bool // as in maybeBlocked
 }
 
 // polling is the polling of one plug.
@@ -64,6 +76,7 @@ type polling struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	missing atomic.Bool // the plug cannot be reached
+	blocked atomic.Bool // as in maybeBlocked
 }
 
 // Run records until ctx is done or the app asks it to stop.
@@ -159,7 +172,7 @@ func (r *recorder) found(ctx context.Context, plugs []Plug, err error) {
 	}
 	r.mu.Lock()
 	changed := problem != r.findProblem
-	r.findProblem = problem
+	r.findProblem, r.findBlocked = problem, maybeBlocked(err)
 	r.mu.Unlock()
 	if changed && problem != "" {
 		r.Log.Print(problem)
@@ -202,6 +215,7 @@ func (r *recorder) start(ctx context.Context, key, addr string, d monitor.Device
 			}
 			lastProblem = problem
 			p.missing.Store(s.Err != nil && !errors.Is(s.Err, plug.ErrAuthRejected))
+			p.blocked.Store(maybeBlocked(s.Err))
 			r.save(s)
 		})
 	}()
@@ -239,7 +253,22 @@ func (r *recorder) save(s monitor.Status) {
 func (r *recorder) message() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return strings.TrimSpace(r.findProblem + " " + r.saveProblem)
+	problem := r.findProblem
+	if r.findBlocked || r.allBlocked() {
+		problem = blockedMessage
+	}
+	return strings.TrimSpace(problem + " " + r.saveProblem)
+}
+
+// allBlocked reports whether every plug may be blocked. A single one is more
+// likely to be switched off.
+func (r *recorder) allBlocked() bool {
+	for _, p := range r.polls {
+		if !p.blocked.Load() {
+			return false
+		}
+	}
+	return len(r.polls) > 0
 }
 
 // The problems that the app tells apart.

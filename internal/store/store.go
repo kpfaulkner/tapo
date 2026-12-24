@@ -69,6 +69,19 @@ CREATE TABLE price (
 	microdollars INTEGER NOT NULL, -- per kWh
 	PRIMARY KEY (list_id, weekend, start_minute)
 ) WITHOUT ROWID;
+`, `
+-- Adds the season. A primary key cannot be changed, so this makes a new table.
+CREATE TABLE new_price (
+	list_id      INTEGER NOT NULL REFERENCES price_list(id) ON DELETE CASCADE,
+	season       TEXT NOT NULL,    -- its first day, such as 04-01
+	weekend      INTEGER NOT NULL, -- 0 or 1
+	start_minute INTEGER NOT NULL, -- after midnight
+	microdollars INTEGER NOT NULL, -- per kWh
+	PRIMARY KEY (list_id, season, weekend, start_minute)
+) WITHOUT ROWID;
+INSERT INTO new_price SELECT list_id, '01-01', weekend, start_minute, microdollars FROM price;
+DROP TABLE price;
+ALTER TABLE new_price RENAME TO price;
 `}
 
 // Device identifies a plug. The MAC address is what ties readings to it, as its
@@ -239,9 +252,10 @@ func (s *Store) Minutes(ctx context.Context, mac string, from, to time.Time) ([]
 	return out, rows.Err()
 }
 
-// Devices returns every plug that has been recorded, ordered by name.
+// Devices returns every plug that has been recorded, in the order they were first
+// seen. That never changes, so it can be used to give them colours.
 func (s *Store) Devices(ctx context.Context) ([]Device, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT mac, name, model FROM device ORDER BY name COLLATE NOCASE, mac`)
+	rows, err := s.db.QueryContext(ctx, `SELECT mac, name, model FROM device ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -257,17 +271,14 @@ func (s *Store) Devices(ctx context.Context) ([]Device, error) {
 	return out, rows.Err()
 }
 
-// Power returns the average power in milliwatts for each step between two times,
-// keyed by the number of steps after from. Steps without readings are missing.
-// An empty mac adds up all plugs: each is averaged first, as they may have
-// different numbers of readings.
+// Power returns the average power of a plug in milliwatts for each step between
+// two times, keyed by the number of steps after from. Steps without readings are
+// missing.
 func (s *Store) Power(ctx context.Context, mac string, from, to time.Time, step time.Duration) (map[int]float64, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT step, sum(power) FROM (
-			SELECT (minute - ?1) / ?2 AS step, avg(power_avg_mw) AS power
-			FROM device CROSS JOIN reading ON reading.device_id = device.id
-			WHERE (?3 = '' OR mac = ?3) AND minute >= ?1 AND minute < ?4
-			GROUP BY device.id, step)
+		SELECT (minute - ?1) / ?2 AS step, avg(power_avg_mw)
+		FROM device CROSS JOIN reading ON reading.device_id = device.id
+		WHERE mac = ?3 AND minute >= ?1 AND minute < ?4
 		GROUP BY step`, from.Unix(), int64(step/time.Second), mac, to.Unix())
 	if err != nil {
 		return nil, err
@@ -287,25 +298,23 @@ func (s *Store) Power(ctx context.Context, mac string, from, to time.Time, step 
 
 // Total is a plug's own count of the energy it has used that day.
 type Total struct {
-	DeviceID int64
-	Minute   time.Time
-	TodayWh  int
+	Minute  time.Time
+	TodayWh int
 }
 
-// Totals calls fn with the daily totals recorded between two times, one plug
-// after another and oldest first. Each plug starts with its last total before
-// from, if there is one, so that the first increase can be worked out. An empty
-// mac means all plugs.
+// Totals calls fn with the daily totals recorded for a plug between two times,
+// oldest first. It starts with the last total before from, if there is one, so
+// that the first increase can be worked out.
 func (s *Store) Totals(ctx context.Context, mac string, from, to time.Time, fn func(Total)) error {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT device.id, minute, today_wh
+		SELECT minute, today_wh
 		FROM device CROSS JOIN reading ON reading.device_id = device.id
-		WHERE (?1 = '' OR mac = ?1) AND today_wh IS NOT NULL AND minute < ?3
+		WHERE mac = ?1 AND today_wh IS NOT NULL AND minute < ?3
 			AND minute >= coalesce((
 				SELECT minute FROM reading AS earlier
 				WHERE earlier.device_id = device.id AND earlier.minute < ?2 AND earlier.today_wh IS NOT NULL
 				ORDER BY earlier.minute DESC LIMIT 1), ?2)
-		ORDER BY device.id, minute`, mac, from.Unix(), to.Unix())
+		ORDER BY minute`, mac, from.Unix(), to.Unix())
 	if err != nil {
 		return err
 	}
@@ -313,7 +322,7 @@ func (s *Store) Totals(ctx context.Context, mac string, from, to time.Time, fn f
 	for rows.Next() {
 		var t Total
 		var minute int64
-		if err := rows.Scan(&t.DeviceID, &minute, &t.TodayWh); err != nil {
+		if err := rows.Scan(&minute, &t.TodayWh); err != nil {
 			return err
 		}
 		t.Minute = time.Unix(minute, 0)
