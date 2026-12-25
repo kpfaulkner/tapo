@@ -36,7 +36,7 @@ M15 (done). Bill estimate. Include the daily supply charge, and show what the cu
 M16 (done). Tray icon. Power now beside the Windows clock, a click to open the app, and a sign that recording works.
 M17. macOS menu bar. The same as M16 for a Mac: power now in the menu bar, with a menu to see each plug and open the app.
 M18 (done). Build with GitHub Actions. Windows on every push to main, macOS only when a tag is created, to limit the cost.
-M19. In Windows (unsure about MacOS) there is no icon for the application (in the task bar)
+M19 (done). In Windows (unsure about MacOS) there is no icon for the application (in the task bar)
 M20 (done). When app loads it checks the database and any timeframes where data is missing for a tapo device, it queries the device for historical information (hour by hour). I want to be able to use this to catch missing data when application is not running. 
 
 ## Milestone designs
@@ -1524,9 +1524,32 @@ Only the release job may write to the repository. The Go version comes from the 
 - [ ] The Mac file opens on a real Mac and finds the plugs.
 - [x] The cost of one release is noted here: about $0.15 for v0.1.0, of which $0.12 for 2 minutes of macOS.
 
+### M19: taskbar icon
+
+**Status:** done, as part of M16. Nothing else needs to be built.
+
+This was noted a few hours before M16 was built. Until then neither the window nor `tapo.exe` had an icon, so Windows showed its general one. M16 gave the same icon to both:
+
+| Where | Where the icon comes from |
+| --- | --- |
+| Taskbar, title bar and Alt+Tab | The window, set in `cmd/tapo/app.go` when it opens |
+| File Explorer, shortcuts and a pinned app | `tapo.exe`, put there by `make resources` |
+| Mac: Dock and Finder | `Tapo Energy Monitor.app`, made in M10 |
+
+A Mac window has no icon of its own. Without the `.app`, such as with `go run`, the Dock shows a general icon.
+
+If the old icon is still there somewhere on Windows, it is a shortcut or a pinned app from before M16, as Windows keeps a copy. Removing and adding it again should help.
+
+#### Done when
+
+- [x] The taskbar shows the icon while the app is open. (Seen on 26 December 2026, on Windows 11 at 100 % scaling.)
+- [x] `tapo.exe` has the icon.
+- [ ] A shortcut or pinned app shows the icon.
+- [ ] The Dock and Finder on a Mac show the icon. This waits for a Mac, like M10.
+
 ### M20: fill gaps from the plug's own history
 
-**Status:** done. `tapoprobe -history` reads the history from a real plug. Filling gaps is tested with simulated plugs, and with the real figures of one plug on a copy of the real database. The checks with the recorder and real plugs are still to do.
+**Status:** done. `tapoprobe -history` reads the history from a real plug. The first real gap, a night of 8 hours, was filled correctly for all five plugs. Two checks are still to do, see below.
 
 A plug counts its energy use for each hour by itself, also while nothing is recording. The recorder asks for the hours that are missing, so that energy and costs are complete after the PC was off.
 
@@ -1644,7 +1667,7 @@ A row in `hour_use` with 0 says that the plug was asked and gave 0. Only hours t
 - [x] A recorder from before an update is replaced when the window opens. (Checked in tests with real processes.)
 - [x] What is recorded, caught up and estimated can be told apart in the Graphs and Costs tabs and the export.
 - [x] The line with power is dashed where it was filled in. (Seen with the floater's figures on a copy of the real database.)
-- [ ] The gap of 25 to 26 December is filled for all five plugs, and the energy in it matches their counts for the month within 1 % or 10 Wh.
+- [x] The gap of 25 to 26 December is filled for all five plugs, and the energy in it matches their counts for the month within 1 % or 10 Wh. (7216 of 7218 Wh in all, and at most 1 Wh off for each plug.)
 - [ ] After recording was off for an hour or more, including midnight, the hours in the Graphs tab match the official app.
 - [x] Nothing is counted twice in the hours where a gap starts and ends.
 - [ ] A plug that was unreachable for an hour while recording went on is filled in too.
