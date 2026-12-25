@@ -22,6 +22,7 @@ import (
 
 	"github.com/kpfaulkner/tapo/internal/creds"
 	"github.com/kpfaulkner/tapo/internal/plug"
+	"github.com/kpfaulkner/tapo/internal/version"
 )
 
 const readTimeout = 25 * time.Second
@@ -30,7 +31,12 @@ func main() {
 	discoverOnly := flag.Bool("discover", false, "list devices and exit, without logging in")
 	wait := flag.Duration("wait", 5*time.Second, "how long to wait for discovery replies")
 	interval := flag.Duration("interval", 0, "keep polling at this interval (0 reads once)")
+	showVersion := flag.Bool("version", false, "print the version")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version.String())
+		return
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

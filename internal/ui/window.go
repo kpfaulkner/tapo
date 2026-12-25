@@ -37,6 +37,8 @@ type Options struct {
 	Source Source
 	Note   string // shown when there is no problem to report
 
+	Version string // of the program, or empty
+
 	// Keep is whether recording goes on after the window closes. SetKeep changes
 	// it, and is nil if that is not possible.
 	Keep    bool
@@ -108,6 +110,9 @@ func NewWindow(app *ui.App, o Options) *Window {
 		w.view.root.Add(w.icon.hint)
 	} else {
 		bar.Add(keep, ui.Weight(1))
+	}
+	if o.Version != "" {
+		bar.Add(ui.NewLabel(o.Version))
 	}
 	if o.Login != nil {
 		login := ui.NewButton("Change Tapo login")

@@ -21,6 +21,7 @@ import (
 	"github.com/kpfaulkner/tapo/internal/store"
 	"github.com/kpfaulkner/tapo/internal/tray"
 	tapoui "github.com/kpfaulkner/tapo/internal/ui"
+	"github.com/kpfaulkner/tapo/internal/version"
 )
 
 // application is the program with a window.
@@ -161,7 +162,8 @@ func (a *application) stopFollowing() {
 // recorder.
 func (a *application) showWindow(ctx context.Context) {
 	if a.window == nil {
-		o := tapoui.Options{Source: a.db, Note: a.note, Keep: a.keeps(), Icon: tray.Supported}
+		o := tapoui.Options{Source: a.db, Note: a.note, Keep: a.keeps(), Icon: tray.Supported,
+			Version: version.String()}
 		canKeep, note := keepsFrom(runtime.GOOS, a.program)
 		if a.settings.simulate {
 			o.Note = "Simulated plugs"

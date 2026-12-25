@@ -5,6 +5,7 @@
 //	tapo -sim            use simulated plugs, and forget their history afterwards
 //	tapo -db FILE        use FILE instead of the usual database
 //	tapo -stop           stop the background recorder
+//	tapo -version        print the version
 //
 // The plugs are read by a recorder, which is this same program started with
 // -record. It has no window. The app starts it when needed, and either stops it
@@ -17,6 +18,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/kpfaulkner/tapo/internal/recorder"
 	"github.com/kpfaulkner/tapo/internal/store"
+	"github.com/kpfaulkner/tapo/internal/version"
 )
 
 // settings are the command line options that the app passes on to the recorder.
@@ -68,6 +71,11 @@ func parse(command []string) (s settings, record, stop bool) {
 	f.StringVar(&s.db, "db", "", "database file (default tapo/tapo.db in the user's config directory; temporary with -sim)")
 	f.BoolVar(&record, "record", false, "record in the background, without a window")
 	f.BoolVar(&stop, "stop", false, "stop the background recorder")
+	f.BoolFunc("version", "print the version", func(string) error {
+		fmt.Println(version.String())
+		os.Exit(0)
+		return nil
+	})
 	_ = f.Parse(command[1:]) // ends the program if it fails
 	s.hosts = f.Args()
 	return s, record, stop

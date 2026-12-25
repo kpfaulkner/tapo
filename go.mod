@@ -2,6 +2,8 @@ module github.com/kpfaulkner/tapo
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/insomniacslk/tapo v1.2.0
 	github.com/kpfaulkner/guie v0.0.4-0.20261225084036-fdff5a0119bf

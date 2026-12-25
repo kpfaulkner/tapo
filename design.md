@@ -1437,18 +1437,20 @@ On a Mac:
 
 ### M18: build with GitHub Actions
 
-**Status:** designed, not started. It doesn't depend on M13 to M17.
+**Status:** written, but not run on GitHub yet. The Linux job's steps were run on Ubuntu, and its Windows file on this PC. The macOS steps need a Mac, so the first tag is their first test.
 
 #### What runs when
 
 | Event | Tests | Windows build | macOS build | Release |
 | --- | --- | --- | --- | --- |
-| Push to `main` | On Windows | Yes | No | No |
-| A tag starting with `v`, such as `v1.2.0` | On Windows and macOS | Yes | Yes | Yes, with both |
-| Started by hand on the Actions page | On Windows | Yes | No | No |
+| Push to `main` | On Windows and Linux | Yes | No | No |
+| A tag starting with `v`, such as `v1.2.0` | On Windows, Linux and macOS | Yes | Yes | Yes, with both |
+| Started by hand on the Actions page | On Windows and Linux | Yes | No | No |
 
 - Pushes to other branches and pull requests run nothing.
-- **A macOS runner is only ever used for a tag.** The jobs check for that themselves, so starting a build by hand can't use one by mistake.
+- **A macOS runner is only ever used for a tag.** The jobs check for that themselves, so starting a build by hand can't use one by mistake, not even when it's started for a tag.
+- The tests on Linux use Go's race detector, which finds mistakes in code that runs at the same time. It needs a C compiler, which this PC doesn't have. It skips `internal/graph`, which only calculates and would take minutes.
+- A tag that isn't like `v1.2.0` fails before anything is built, as macOS only accepts such versions.
 - To make a release: `git tag v1.2.0`, then `git push origin v1.2.0`.
 
 #### Cost
@@ -1466,9 +1468,9 @@ A free account includes $12 a month, which is about 190 minutes of macOS if used
 - The macOS job starts only after the Windows tests and build have passed, so a simple mistake doesn't cost macOS minutes.
 - There is one macOS job, which tests, builds and packs. Separate jobs would each be set up and rounded up.
 - It's stopped after 20 minutes if it hangs.
-- The Windows programs are built on Linux, which is cheaper and works as they don't need cgo. Only the tests need Windows.
+- The Windows programs are built on Linux, which is cheaper and works as they don't need cgo. Only the tests of the Windows parts need Windows.
 - A newer push to `main` cancels an older build that is still running. Tags are never cancelled.
-- Files from builds of `main` are deleted after 7 days, as storage is limited too.
+- Files from builds are deleted after 7 days, except those in a release, as storage is limited too.
 
 Prices are on [GitHub's page](https://docs.github.com/en/billing/reference/actions-runner-pricing).
 
@@ -1482,7 +1484,7 @@ Prices are on [GitHub's page](https://docs.github.com/en/billing/reference/actio
 - For a tag, both are added to a GitHub release with notes made from the commits. If either build fails, there is no release.
 - For `main`, the Windows file can be downloaded from the build's page, with the commit in its name.
 - The app is packed with `ditto`, which keeps what its signature needs. The signature is checked after unpacking.
-- **The version** is the tag. It's put into the programs, shown at the bottom of the Plugs tab and written to `recorder.log`, and set in the Mac app's `Info.plist`. Other builds show the commit.
+- **The version** is the tag. It's put into the programs, shown at the bottom of the Plugs tab and written to `recorder.log`, and set in the Mac app's `Info.plist`. Other builds show the commit, with a `+` if there were changes since. `tapo -version` and `tapoprobe -version` print it.
 
 #### Opening a downloaded build
 
@@ -1499,15 +1501,16 @@ Signing for real needs a paid Apple account and a Windows certificate. Until the
 | --- | --- |
 | `.github/workflows/build.yml` | Jobs for the Windows tests, the Windows build, macOS, and the release. |
 | `Makefile` | Takes a version, and packs the files. |
-| `cmd/tapo` | Knows its version. |
+| `internal/version` | Knows the version, for both programs. |
 
-Only the release job may write to the repository. The Go version comes from `go.mod`.
+Only the release job may write to the repository. The Go version comes from the `toolchain` line in `go.mod`, so releases are made with the same one as on this PC.
 
 #### Not included
 
 - Linux and Intel Mac builds. `make` still makes them.
 - Updating the app by itself.
 - An installer.
+- The version in the file properties of `tapo.exe`, which always says 1.0.0.0.
 
 #### Done when
 

@@ -74,7 +74,8 @@ func TestIconSetting(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	h := guitest.New(960, 680) // the size of the real window
-	w := NewWindow(h.App, Options{Source: db, SetKeep: func(bool) error { return nil }, Login: func() {}, Icon: true})
+	w := NewWindow(h.App, Options{Source: db, SetKeep: func(bool) error { return nil }, Login: func() {}, Icon: true,
+		Version: "27cc660+"})
 	h.SetContent(w.Widget())
 	state := func() store.Icon {
 		t.Helper()
@@ -98,7 +99,7 @@ func TestIconSetting(t *testing.T) {
 		t.Error("hint before the setting is known")
 	}
 	show()
-	wantTexts(t, h, box, iconHint, "Change Tapo login")
+	wantTexts(t, h, box, iconHint, "Change Tapo login", "27cc660+")
 	for _, op := range h.Frame().OpsOfKind(guitest.OpDrawText) {
 		if end := op.A.X + h.App.Theme().Font.Measure(op.Text).W; end > 960 {
 			t.Errorf("%q ends at %.0f, outside the window", op.Text, end)

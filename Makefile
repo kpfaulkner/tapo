@@ -25,6 +25,12 @@ SIGN ?= -
 
 NAME := Tapo energy monitor
 
+# The version of a release, such as v1.2.0. Other builds show their commit.
+VERSION ?=
+SET_VERSION := $(if $(VERSION),-X github.com/kpfaulkner/tapo/internal/version.release=$(VERSION))
+
+PYTHON ?= python3
+
 # Extra arguments for run and probe, e.g. make run ARGS="-interval 5s".
 ARGS ?=
 
@@ -32,11 +38,11 @@ ARGS ?=
 # desktop app is linked as a GUI program so that it opens no console window.
 define build
 @mkdir -p "$(3)"
-$(foreach c,$(COMMANDS),CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) go build $(if $(filter windows-tapo,$(1)-$(c)),-ldflags="-H=windowsgui") -o "$(3)/$(c)$(if $(filter windows,$(1)),.exe)" ./cmd/$(c)
+$(foreach c,$(COMMANDS),CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) go build -ldflags="$(if $(filter windows-tapo,$(1)-$(c)),-H=windowsgui) $(SET_VERSION)" -o "$(3)/$(c)$(if $(filter windows,$(1)),.exe)" ./cmd/$(c)
 )
 endef
 
-.PHONY: all help app resources build build-all windows linux darwin macos $(PLATFORMS) run probe discover test vet lint fmt check clean
+.PHONY: all help app package-windows package-macos race resources build build-all windows linux darwin macos $(PLATFORMS) run probe discover test vet lint fmt check clean
 
 all: build
 
@@ -47,12 +53,15 @@ help:
 	@echo "make linux          build for Linux, amd64 and arm64"
 	@echo "make macos          build for macOS, amd64 (Intel) and arm64 (Apple Silicon)"
 	@echo "make app            build the macOS app into $(BIN_DIR)/, on a Mac only"
+	@echo "make package-windows, make package-macos"
+	@echo "                    build and pack a download, with VERSION=v1.2.0 for a release"
 	@echo "make resources      renew the icon and name inside tapo.exe, after a change"
 	@echo "make <os>-<arch>    build for one of: $(PLATFORMS)"
 	@echo "make run            run the desktop app"
 	@echo "make probe          read real plugs from the command line"
 	@echo "make discover       list Tapo devices on the network, no login needed"
 	@echo "make test           run the tests"
+	@echo "make race           run the tests with the race detector, which needs a C compiler"
 	@echo "make check          run vet and the tests"
 	@echo "make lint           run golangci-lint"
 	@echo "make fmt            format the code"
@@ -76,10 +85,31 @@ app:
 	@test "$(HOST_GOOS)" = darwin || { echo "make app only works on a Mac, which has to sign the app"; exit 1; }
 	rm -rf "$(APP)"
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	CGO_ENABLED=0 go build -o "$(APP)/Contents/MacOS/tapo" ./cmd/tapo
+	CGO_ENABLED=0 go build -ldflags="$(SET_VERSION)" -o "$(APP)/Contents/MacOS/tapo" ./cmd/tapo
 	cp build/macos/Info.plist "$(APP)/Contents/"
 	cp build/macos/AppIcon.icns "$(APP)/Contents/Resources/"
+	$(if $(VERSION),plutil -replace CFBundleShortVersionString -string "$(VERSION:v%=%)" "$(APP)/Contents/Info.plist")
+	$(if $(VERSION),plutil -replace CFBundleVersion -string "$(VERSION:v%=%)" "$(APP)/Contents/Info.plist")
 	codesign --force --sign "$(SIGN)" "$(APP)"
+
+# The files to download. PACKAGE is the version in their names.
+PACKAGE ?= $(or $(VERSION),$(shell git rev-parse --short HEAD))
+WINDOWS_ZIP = $(BIN_DIR)/tapo-$(PACKAGE)-windows-amd64.zip
+MACOS_ZIP = $(BIN_DIR)/tapo-$(PACKAGE)-macos-arm64.zip
+
+package-windows: windows-amd64
+	rm -f "$(WINDOWS_ZIP)"
+	$(PYTHON) -m zipfile -c "$(WINDOWS_ZIP)" $(foreach c,$(COMMANDS),$(BIN_DIR)/windows-amd64/$(c).exe)
+
+# ditto keeps what the signature needs, which is checked as it will be unpacked.
+package-macos: app
+	@test "$(HOST_GOARCH)" = arm64 || { echo "make package-macos needs a Mac with Apple Silicon"; exit 1; }
+	rm -rf "$(MACOS_ZIP)" "$(BIN_DIR)/unpacked"
+	ditto -c -k --keepParent "$(APP)" "$(MACOS_ZIP)"
+	ditto -x -k "$(MACOS_ZIP)" "$(BIN_DIR)/unpacked"
+	codesign --verify --deep --strict $(BIN_DIR)/unpacked/*.app
+	$(BIN_DIR)/unpacked/*.app/Contents/MacOS/tapo -version
+	rm -rf "$(BIN_DIR)/unpacked"
 
 # The icon and name that Windows shows for tapo.exe. The files this makes are
 # committed, and go build picks them up, so this is only for after a change.
@@ -99,6 +129,10 @@ discover:
 
 test:
 	go test ./...
+
+# internal/graph only calculates, and takes minutes with the race detector.
+race:
+	CGO_ENABLED=1 go test -race $$(go list ./... | grep -v /internal/graph$$)
 
 vet:
 	go vet ./...

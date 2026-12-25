@@ -21,6 +21,7 @@ import (
 	"github.com/kpfaulkner/tapo/internal/sim"
 	"github.com/kpfaulkner/tapo/internal/store"
 	"github.com/kpfaulkner/tapo/internal/tray"
+	"github.com/kpfaulkner/tapo/internal/version"
 )
 
 // How long to wait for plugs to answer discovery.
@@ -49,7 +50,7 @@ func runRecorder(ctx context.Context, s settings) error {
 	}
 	// Without a console, writing to stderr fails, so the file comes first.
 	logger := log.New(io.MultiWriter(logFile, os.Stderr), "", log.LstdFlags)
-	logger.Print("recorder started")
+	logger.Print("recorder started, version ", version.String())
 
 	c := recorder.Config{DB: db, Interval: s.interval, Log: logger}
 	if tray.Supported {
