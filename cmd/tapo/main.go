@@ -37,14 +37,7 @@ type settings struct {
 }
 
 func main() {
-	var s settings
-	flag.DurationVar(&s.interval, "interval", 5*time.Second, "time between readings")
-	flag.BoolVar(&s.simulate, "sim", false, "use simulated plugs")
-	flag.StringVar(&s.db, "db", "", "database file (default tapo/tapo.db in the user's config directory; temporary with -sim)")
-	record := flag.Bool("record", false, "record in the background, without a window")
-	stop := flag.Bool("stop", false, "stop the background recorder")
-	flag.Parse()
-	s.hosts = flag.Args()
+	s, record, stop := parse(os.Args)
 	if s.interval <= 0 {
 		log.Fatal("-interval must be more than zero")
 	}
@@ -54,9 +47,9 @@ func main() {
 	defer cancel()
 	var err error
 	switch {
-	case *record:
+	case record:
 		err = runRecorder(ctx, s)
-	case *stop:
+	case stop:
 		err = stopRecorder(s)
 	default:
 		err = runApp(ctx, s)
@@ -65,6 +58,19 @@ func main() {
 		cancel()
 		log.Fatal(err)
 	}
+}
+
+// parse reads the command line. If it is wrong, it says so and ends the program.
+func parse(command []string) (s settings, record, stop bool) {
+	f := flag.NewFlagSet(command[0], flag.ExitOnError)
+	f.DurationVar(&s.interval, "interval", 5*time.Second, "time between readings")
+	f.BoolVar(&s.simulate, "sim", false, "use simulated plugs")
+	f.StringVar(&s.db, "db", "", "database file (default tapo/tapo.db in the user's config directory; temporary with -sim)")
+	f.BoolVar(&record, "record", false, "record in the background, without a window")
+	f.BoolVar(&stop, "stop", false, "stop the background recorder")
+	_ = f.Parse(command[1:]) // ends the program if it fails
+	s.hosts = f.Args()
+	return s, record, stop
 }
 
 // open opens the database, and sets s.db to where it is.

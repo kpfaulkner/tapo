@@ -56,16 +56,29 @@ func runRecorder(ctx context.Context, s settings) error {
 		defer icon.Close()
 		c.Notify = icon.Notify
 	}
+	if err := record(ctx, s, c, creds.Load); err != nil {
+		logger.Print(err)
+		return err
+	}
+	logger.Print("recorder stopped")
+	return nil
+}
+
+// record sets up the plugs in c and records until it is asked to stop. load
+// returns the login.
+func record(ctx context.Context, s settings, c recorder.Config, load func() (plug.Credentials, error)) error {
+	if err := c.DB.StartRecorder(ctx); err != nil {
+		return fmt.Errorf("start recorder: %w", err)
+	}
 	if s.simulate {
 		c.Fixed = sim.Targets()
 	} else {
 		c.Backup = func(ctx context.Context, folder string) (string, error) {
-			return backup.Make(ctx, db, s.db, folder, time.Now())
+			return backup.Make(ctx, c.DB, s.db, folder, time.Now())
 		}
-		account, err := creds.Load()
+		account, err := load()
 		if err != nil {
-			logger.Print(err)
-			return errors.Join(err, db.EndRecorder(ctx, "The recorder could not start: "+err.Error()))
+			return errors.Join(err, c.DB.EndRecorder(ctx, "The recorder could not start: "+err.Error()))
 		}
 		c.Find = findPlugs
 		c.Connect = func(addr string) monitor.Device { return plug.NewClient(addr, account) }
@@ -74,12 +87,7 @@ func runRecorder(ctx context.Context, s settings) error {
 			c.Fixed = append(c.Fixed, monitor.Target{Addr: h, Device: c.Connect(h)})
 		}
 	}
-	if err := recorder.Run(ctx, c); err != nil {
-		logger.Print(err)
-		return err
-	}
-	logger.Print("recorder stopped")
-	return nil
+	return recorder.Run(ctx, c)
 }
 
 // openWindow shows the app, which may already be open.

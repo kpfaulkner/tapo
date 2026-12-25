@@ -264,22 +264,27 @@ func (c *Chart) drawLines(cv render.Canvas, p plot, hover int) {
 	}
 }
 
+// drawLine draws a line through the values, broken where there are none.
 func (c *Chart) drawLine(cv render.Canvas, p plot, s Series) {
 	colour := c.colour(s)
-	at := func(i int) geom.Point { return geom.Point{X: p.x(i), Y: p.y(s.Values[i].Value)} }
+	var points []geom.Point
+	draw := func() {
+		width := float64(lineWidth)
+		if len(points) == 1 { // a value alone is a dot, which has to stand out more
+			width *= 2
+		}
+		cv.DrawPolyline(points, colour, width)
+		points = points[:0]
+	}
 	for i, v := range s.Values {
-		if !v.OK {
-			continue
+		if v.OK {
+			points = append(points, geom.Point{X: p.x(i), Y: p.y(v.Value)})
+		} else if len(points) > 0 {
+			draw()
 		}
-		before := i > 0 && s.Values[i-1].OK
-		after := i+1 < len(s.Values) && s.Values[i+1].OK
-		switch {
-		case before:
-			cv.DrawLine(at(i-1), at(i), colour, lineWidth)
-			cv.FillCircle(at(i), lineWidth/2.0, colour) // rounds the join
-		case !after:
-			cv.FillCircle(at(i), lineWidth, colour) // alone, so there is no line
-		}
+	}
+	if len(points) > 0 {
+		draw()
 	}
 }
 

@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/insomniacslk/tapo v1.2.0
-	github.com/kpfaulkner/guie v0.0.4-0.20261122202516-f6528fe2e5c9
+	github.com/kpfaulkner/guie v0.0.4-0.20261225084036-fdff5a0119bf
 	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0

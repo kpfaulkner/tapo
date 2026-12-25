@@ -32,8 +32,8 @@ github.com/insomniacslk/tapo v1.2.0 h1:Lg51FF0JI+czehSdbGKR1sRf6K4lLfGAWzhzdiqn6
 github.com/insomniacslk/tapo v1.2.0/go.mod h1:PGkIuiSbrvUfrA4oySwMY/9w4uPBXW+KYgvaTJVy3uE=
 github.com/insomniacslk/xjson v0.0.0-20231023101448-2249e546a131 h1:bVGPuMhjgFtxVdQGfYnFq+EnCqArOAjLNciow/nArwE=
 github.com/insomniacslk/xjson v0.0.0-20231023101448-2249e546a131/go.mod h1:Z4EVr4bVv9LZbbje9xyZEyOLpdCOmCvr5S9BJtrdTfw=
-github.com/kpfaulkner/guie v0.0.4-0.20261122202516-f6528fe2e5c9 h1:0iP1iZLhghybWW5g4JBv99Alk70+Zx4j9GXq8CvBZpg=
-github.com/kpfaulkner/guie v0.0.4-0.20261122202516-f6528fe2e5c9/go.mod h1:Mus+UTfNsPBl42N6g35nz7YIbpkIHkyKWEcRJdmXXb0=
+github.com/kpfaulkner/guie v0.0.4-0.20261225084036-fdff5a0119bf h1:LTebIM4UVKxGh8caHVQ+HyJKshGjPiPQZrM5/nDtO0I=
+github.com/kpfaulkner/guie v0.0.4-0.20261225084036-fdff5a0119bf/go.mod h1:Mus+UTfNsPBl42N6g35nz7YIbpkIHkyKWEcRJdmXXb0=
 github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsReI=
 github.com/mattn/go-isatty v0.0.24/go.mod h1:nMCL3Zebbrt45jsMDgnfIwz6ydEQApk5oEI3HqDio6A=
 github.com/mergermarket/go-pkcs7 v0.0.0-20170926155232-153b18ea13c9 h1:j6boLfPkcFlRVaKbc0hf5PVh3jJrdHv9n6SIPOdVKaU=

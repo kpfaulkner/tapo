@@ -155,7 +155,7 @@ func TestFormatRate(t *testing.T) {
 func lineColours(h *guitest.Harness) []int {
 	var out []int
 	for i, c := range plugColours {
-		if slices.ContainsFunc(h.Step().OpsOfKind(guitest.OpDrawLine), func(op guitest.Op) bool { return op.Colour == c }) {
+		if slices.ContainsFunc(h.Step().OpsOfKind(guitest.OpDrawPolyline), func(op guitest.Op) bool { return op.Colour == c }) {
 			out = append(out, i)
 		}
 	}

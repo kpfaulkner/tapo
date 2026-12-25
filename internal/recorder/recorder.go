@@ -5,7 +5,6 @@ package recorder
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"maps"
 	"runtime"
@@ -94,12 +93,11 @@ func newRecorder(c Config) *recorder {
 	return r
 }
 
-// Run records until ctx is done or the app asks it to stop.
+// Run records until ctx is done or the app asks it to stop. Call the database's
+// StartRecorder first, before reading any settings such as the login. It clears
+// old requests to stop, and one made after a change of those settings must count.
 func Run(ctx context.Context, c Config) error {
 	r := newRecorder(c)
-	if err := r.write(c.DB.StartRecorder); err != nil {
-		return fmt.Errorf("start recorder: %w", err)
-	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() {
 		cancel()

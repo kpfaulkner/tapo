@@ -45,11 +45,12 @@ func show(c *Chart, lists ...[]Value) *guitest.Harness {
 
 var colours = []color.Color{color.RGBA{R: 200, A: 255}, color.RGBA{G: 200, A: 255}, color.RGBA{B: 200, A: 255}}
 
+// countLines returns how many segments the lines of a colour have.
 func countLines(rec *guitest.Recording, colour color.Color) int {
 	n := 0
-	for _, op := range rec.OpsOfKind(guitest.OpDrawLine) {
+	for _, op := range rec.OpsOfKind(guitest.OpDrawPolyline) {
 		if op.Colour == colour {
-			n++
+			n += len(op.Points) - 1
 		}
 	}
 	return n
@@ -59,6 +60,25 @@ func TestGapsBreakTheLine(t *testing.T) {
 	rec := show(NewLine(), values(10, 20, -1, 30, 40, 50)).Step()
 	if n := countLines(rec, theme.DefaultPalette().Accent); n != 3 { // 10-20, 30-40 and 40-50
 		t.Errorf("got %d line segments, want 3", n)
+	}
+}
+
+// Every shape takes memory to draw, so a line must not be made of many.
+func TestLinesAreDrawnWhole(t *testing.T) {
+	rec := show(NewLine(), values(10, 50, 20, 40, -1, 30, -1, 10, 20)).Step()
+	lines := rec.OpsOfKind(guitest.OpDrawPolyline)
+	var lengths []int
+	for _, op := range lines {
+		lengths = append(lengths, len(op.Points))
+	}
+	if !slices.Equal(lengths, []int{4, 1, 2}) {
+		t.Fatalf("got lines of %v points, want 4, 1 and 2", lengths)
+	}
+	if lines[0].Width != 2 || lines[1].Width != 4 {
+		t.Errorf("got widths %v and %v, want 2 for a line and 4 for a value alone", lines[0].Width, lines[1].Width)
+	}
+	if n := rec.Count(guitest.OpFillCircle); n != 0 {
+		t.Errorf("got %d circles, want none", n)
 	}
 }
 

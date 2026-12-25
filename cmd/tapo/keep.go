@@ -44,7 +44,7 @@ func isGoRun(program string) bool { return strings.Contains(program, "go-build")
 // kept returns the command that runs at login if it is for this database, and
 // otherwise nil.
 func (a *application) kept() []string {
-	command, err := autostart.Get(autostartName())
+	command, err := autostart.Get(a.entry)
 	if err != nil {
 		log.Print("read the login programs: ", err)
 	}
@@ -61,7 +61,7 @@ func (a *application) keeps() bool { return a.kept() != nil }
 
 func (a *application) setKeep(on bool) error {
 	if !on {
-		return autostart.Remove(autostartName())
+		return autostart.Remove(a.entry)
 	}
 	// The environment may be different at the next login.
 	if c, ok := creds.FromEnv(); ok {
@@ -69,7 +69,7 @@ func (a *application) setKeep(on bool) error {
 			return err
 		}
 	}
-	return autostart.Set(autostartName(), a.settings.recordCommand(a.program))
+	return autostart.Set(a.entry, a.settings.recordCommand(a.program))
 }
 
 // followMove corrects the command that runs at login if this program was moved.
@@ -78,7 +78,7 @@ func (a *application) followMove() {
 	if command == nil {
 		return
 	}
-	if err := autostart.Set(autostartName(), command); err != nil {
+	if err := autostart.Set(a.entry, command); err != nil {
 		log.Print("correct the login programs: ", err)
 	}
 }
