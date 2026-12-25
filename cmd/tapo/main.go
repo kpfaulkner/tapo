@@ -39,6 +39,8 @@ type settings struct {
 	interval time.Duration
 	simulate bool
 	hosts    []string
+
+	build string // identifies the program of the recorder, and is not passed on
 }
 
 func main() {

@@ -74,8 +74,8 @@ func (s *Store) Newest(ctx context.Context) (time.Time, error) {
 }
 
 // StartRecorder marks the recorder as running and clears what an earlier one
-// left behind.
-func (s *Store) StartRecorder(ctx context.Context) error {
+// left behind. build identifies the program that it is.
+func (s *Store) StartRecorder(ctx context.Context, build string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -84,8 +84,8 @@ func (s *Store) StartRecorder(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM live"); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE recorder SET seen_at = ?, message = '', stop = 0, paused = 0",
-		time.Now().Unix()); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE recorder SET seen_at = ?, message = '', stop = 0, paused = 0, build = ?",
+		time.Now().Unix(), build); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -118,4 +118,11 @@ func (s *Store) Recorder(ctx context.Context) (seen time.Time, message string, e
 	var at int64
 	err = s.db.QueryRowContext(ctx, "SELECT seen_at, message FROM recorder").Scan(&at, &message)
 	return time.Unix(at, 0), message, err
+}
+
+// RecorderBuild returns which program the last recorder was, as it was given to
+// StartRecorder. It is empty for versions that did not say.
+func (s *Store) RecorderBuild(ctx context.Context) (build string, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT build FROM recorder").Scan(&build)
+	return build, err
 }

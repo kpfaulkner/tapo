@@ -19,6 +19,7 @@ type fakeSession struct {
 	replies map[string]string
 	err     error
 	block   chan struct{}
+	last    string // request
 }
 
 func (f *fakeSession) Handshake(_, _, _ string) error { return nil }
@@ -30,6 +31,7 @@ func (f *fakeSession) Request(p []byte) (*tapo.UntypedResponse, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
+	f.last = string(p)
 	var req struct {
 		Method string `json:"method"`
 	}

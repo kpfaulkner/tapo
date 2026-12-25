@@ -127,7 +127,7 @@ func (c *Client) Info(ctx context.Context) (Info, error) {
 		Firmware string `json:"fw_ver"`
 		On       bool   `json:"device_on"`
 	}
-	if err := c.call(ctx, "get_device_info", &r); err != nil {
+	if err := c.call(ctx, "get_device_info", nil, &r); err != nil {
 		return Info{}, err
 	}
 	name := r.Nickname
@@ -142,14 +142,14 @@ func (c *Client) Info(ctx context.Context) (Info, error) {
 func (c *Client) Read(ctx context.Context) (Reading, error) {
 	var r Reading
 	var usage Usage
-	usageErr := c.call(ctx, "get_energy_usage", &usage)
+	usageErr := c.call(ctx, "get_energy_usage", nil, &usage)
 	if usageErr == nil {
 		r.Usage = &usage
 	} else if !isDeviceError(usageErr) {
 		return Reading{}, usageErr
 	}
 	var meter Meter
-	meterErr := c.call(ctx, "get_emeter_data", &meter)
+	meterErr := c.call(ctx, "get_emeter_data", nil, &meter)
 	if meterErr == nil {
 		r.Meter = &meter
 	} else if !isDeviceError(meterErr) {
@@ -172,14 +172,20 @@ func (e *deviceError) Error() string {
 	return fmt.Sprintf("%s: device error %d (%v)", e.method, int(e.code), e.code)
 }
 
+// ErrRefused means that the plug itself answered with an error, for example as its
+// firmware does not have the request.
+var ErrRefused = errors.New("refused by the plug")
+
+func (e *deviceError) Is(target error) bool { return target == ErrRefused }
+
 func isDeviceError(err error) bool {
 	var d *deviceError
 	return errors.As(err, &d)
 }
 
-// call runs one method, logging in first if there is no session. Any failure to
+// call runs one method, with params unless that is nil, logging in first if there is no session. Any failure to
 // talk to the plug drops the session, so the next call logs in again.
-func (c *Client) call(ctx context.Context, method string, out any) error {
+func (c *Client) call(ctx context.Context, method string, params, out any) error {
 	type result struct {
 		session tapo.Session
 		resp    *tapo.UntypedResponse
@@ -205,7 +211,11 @@ func (c *Client) call(ctx context.Context, method string, out any) error {
 			}
 		}
 		r.session = session
-		payload, err := json.Marshal(map[string]string{"method": method})
+		request := map[string]any{"method": method}
+		if params != nil {
+			request["params"] = params
+		}
+		payload, err := json.Marshal(request)
 		if err != nil {
 			r.err = err
 			return

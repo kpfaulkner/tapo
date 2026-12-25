@@ -287,7 +287,7 @@ func TestUpgraded(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := old.Exec("DROP TABLE icon; ALTER TABLE recorder DROP COLUMN paused; PRAGMA user_version = 7"); err != nil {
+			if _, err := old.Exec("DROP TABLE gap_power; ALTER TABLE recorder DROP COLUMN build; DROP TABLE hour_use; DROP TABLE icon; ALTER TABLE recorder DROP COLUMN paused; PRAGMA user_version = 7"); err != nil {
 				t.Fatal(err)
 			}
 			_ = old.Close()

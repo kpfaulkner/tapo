@@ -32,6 +32,7 @@ type Costs struct {
 	root          *ui.Container
 	total, energy *ui.Label
 	note          *ui.Label
+	origin        *ui.Label // how the use is known, if not recorded
 	table         *ui.Table
 	againstMenu   *graphTitle
 	texts         *ui.Container // about the bill or the comparison, if any
@@ -54,6 +55,7 @@ func NewCosts(app *ui.App, source graph.Source, editPrices func()) *Costs {
 		total:  ui.NewLabel(noValue, ui.LabelFont(ui.DefaultFont(32))),
 		energy: ui.NewLabel(""),
 		note:   ui.NewLabel(""),
+		origin: ui.NewLabel(""),
 		period: graph.ThisMonth,
 		texts:  newBox(ui.VBox(2)),
 	}
@@ -79,6 +81,7 @@ func NewCosts(app *ui.App, source graph.Source, editPrices func()) *Costs {
 	c.root.Add(c.energy)
 	c.root.Add(c.texts)
 	c.root.Add(c.note)
+	c.root.Add(c.origin)
 	c.newTable(usualColumns)
 	return c
 }
@@ -188,6 +191,7 @@ func (c *Costs) show(costs graph.Costs) {
 	}
 	c.total.SetText(total)
 	c.energy.SetText(formatKWh(costs.KWh))
+	c.origin.SetText(originNote(costs.CaughtUp, costs.Estimated))
 
 	note := ""
 	switch {

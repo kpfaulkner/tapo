@@ -47,7 +47,7 @@ func TestSwap(t *testing.T) {
 	if err := db.SetBackup(t.Context(), false, "elsewhere"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartRecorder(t.Context()); err != nil { // as when a recorder made it
+	if err := db.StartRecorder(t.Context(), ""); err != nil { // as when a recorder made it
 		t.Fatal(err)
 	}
 	if _, err := backup.Make(t.Context(), db, source, folder, now); err != nil {

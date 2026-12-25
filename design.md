@@ -37,6 +37,7 @@ M16 (done). Tray icon. Power now beside the Windows clock, a click to open the a
 M17. macOS menu bar. The same as M16 for a Mac: power now in the menu bar, with a menu to see each plug and open the app.
 M18 (done). Build with GitHub Actions. Windows on every push to main, macOS only when a tag is created, to limit the cost.
 M19. In Windows (unsure about MacOS) there is no icon for the application (in the task bar)
+M20 (done). When app loads it checks the database and any timeframes where data is missing for a tapo device, it queries the device for historical information (hour by hour). I want to be able to use this to catch missing data when application is not running. 
 
 ## Milestone designs
 
@@ -1522,3 +1523,130 @@ Only the release job may write to the repository. The Go version comes from the 
 - [x] The Windows file from a release runs on this PC and shows the right version.
 - [ ] The Mac file opens on a real Mac and finds the plugs.
 - [x] The cost of one release is noted here: about $0.15 for v0.1.0, of which $0.12 for 2 minutes of macOS.
+
+### M20: fill gaps from the plug's own history
+
+**Status:** done. `tapoprobe -history` reads the history from a real plug. Filling gaps is tested with simulated plugs, and with the real figures of one plug on a copy of the real database. The checks with the recorder and real plugs are still to do.
+
+A plug counts its energy use for each hour by itself, also while nothing is recording. The recorder asks for the hours that are missing, so that energy and costs are complete after the PC was off.
+
+#### What was found
+
+Read from the garage plug (P110M, firmware 1.4.1) on 26 December 2026:
+
+- `get_energy_data` gives the use in each hour in whole Wh, for up to 8 days in one request. The hours are those of the local day, and there are always 24.
+- It matches the official app, and what this app recorded, within 3 Wh for each hour. All hours together are exactly the plug's own total for the month.
+- Hours before the plug was set up are 0, the same as for no use. So are hours to come.
+- The plugs are only two days old, so how far back it goes is not known yet.
+
+Read from the floater plug, the same model and firmware, on the same day:
+
+- `get_power_data` gives the power every 5 minutes in whole watts, for up to 12 hours in one request. It has all of the night in which nothing was recorded.
+- These are measurements at that moment, not averages. When the heater came on, the plug says 920 W for 19:10. The app recorded 921 W just before that, but an average of 836 W for the 5 minutes before and 1037 W for those after.
+
+There was a real gap that night, from 22:46 to 06:59, on all five plugs. By their count for the month, they used about 7.2 kWh in it. The app knows about 6.1 kWh of that, spread evenly since midnight. The other 1.1 kWh was used before midnight and is missing.
+
+#### When it asks
+
+The recorder does this, as it is what talks to the plugs. It looks for gaps:
+
+- when it has started and a plug answers, which covers "when the app loads",
+- when a plug answers again after it could not be reached, or after the computer slept.
+
+A gap is where a plug's readings are more than 10 minutes apart, the same as where use is spread evenly now. All hours that the gap touches are asked for, but only once they are over. For a gap that ends at 06:59, that is a minute after 07:00. The earlier hours are filled in as soon as the gap shows, about a minute after recording starts.
+
+- It goes back 8 days at most, which is one request for each plug. See the open questions.
+- If it fails, it tries again after 10 minutes, and after 6 failures the next day. It also looks once a day for gaps that went unnoticed. If a plug doesn't have this request, it isn't asked again until the recorder restarts.
+- If the plug's clock differs from the computer's by more than 5 minutes, the hours can't be trusted. They are not used, and the log says why.
+- Each plug is only asked by its own poller, between two polls, as a client can do one thing at a time.
+
+#### How it's used
+
+The readings are not changed, and no readings are made up. The hours are kept in a table of their own, and used when energy and costs are worked out:
+
+- **Hours that are partly recorded:** only the plug's figure less what was already recorded in that hour goes into the gap. Nothing is counted twice.
+- **The day on which the gap ends:** the total is known exactly from the plug's count for that day, as now. The hours decide how it is divided, instead of evenly.
+- **Earlier days in the gap:** the hours are the use. Now that is left out.
+- **Within an hour** the use is spread evenly, so the cost is only an estimate if the price changes during it.
+- **Without hours for a gap,** everything stays as it is now.
+
+The power every 5 minutes fills the gap in the line graph, and is kept in another table. It is never used for energy or costs, as it isn't an average. The recorder makes one request between two polls until it has everything, so that recording goes on. If this fails, the hours are still filled in.
+
+As all energy and costs come from the same calculation, this also corrects the Costs tab, the bill and its estimate, comparisons, and the daily and hourly export.
+
+#### After an update
+
+The first time this ran on the real database, the gap was not filled: the window was new, but the recorder from before the update was still running. So when a window opens, it now restarts a recorder that is another program than itself.
+
+Two builds can have the same version, so the recorder saves a fingerprint of its program file. This is checked once for each window. Otherwise two windows of different versions would go on replacing each other's recorder.
+
+#### What is shown
+
+Energy is known in one of three ways, and what was not recorded as it happened is said to be so:
+
+| How | When it was used is known |
+| --- | --- |
+| Recorded | To the minute |
+| From the plug's own history | To the hour |
+| Estimated | Only in total for that time, so it is spread evenly |
+
+- Energy bars and costs are filled in. Pointing at a bar says how much of it was not recorded, such as "0.353 kWh, of which 0.200 from the plug's history". The bar itself looks the same, as colours tell the plugs apart, and one bar can have all three.
+- The Costs tab says how much of a period came from the plugs' history, and how much is estimated.
+- The daily and hourly export have a column for each of the two.
+- The line with power, or its cost, is dashed where it comes from the plug's history, and pointing at it says so. It only fills points without any readings. Something that was on for less than 5 minutes may not show.
+- The total cost so far goes up during the gap, by the hours.
+- Voltage and current stay unknown, and the export of all readings has no rows for the gap.
+- Alerts are not given about the past.
+- The Costs tab already says when less was recorded than the plug counted that month. That message goes away once the gap is filled, and stays if it can't be.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/plug` | `Client.History` for the hours, `Client.PowerHistory` for the power. |
+| `internal/recorder` | Asks for the missing hours and power and saves them, in `catchup.go`. |
+| `internal/store` | The hours, in database version 9, and the power, in version 11. |
+| `internal/graph` | Finds the gaps, and uses the hours to fill them. |
+| `internal/ui`, `internal/export` | Say what was not recorded as it happened. |
+| `internal/sim` | Simulated plugs that remember their hours. |
+
+#### Tables
+
+| `hour_use` | Meaning |
+| --- | --- |
+| `device_id`, `hour` | The key. `hour` is the start, in Unix seconds. |
+| `wh` | What the plug counted in that hour. |
+| `gap_wh` | The part of it that was not recorded. |
+| `gap_minutes` | For how long there are no readings in that hour. |
+
+| `gap_power` | Meaning |
+| --- | --- |
+| `device_id`, `at` | The key. `at` is when it was measured, in Unix seconds. |
+| `watts` | The power, or NULL if the plug was asked but doesn't know. |
+
+The `recorder` table also says which program the recorder is, in database version 10.
+
+A row in `hour_use` with 0 says that the plug was asked and gave 0. Only hours that a gap touches are saved. Backups include the table. Versions up to v0.1.x can't open the database after this.
+
+#### Not included
+
+- Use from before the first reading. The first day is already counted from midnight.
+- Daily or monthly history, for gaps that are longer than the plug remembers by the hour.
+
+#### Open questions
+
+- **How far back does it go?** Run `tapoprobe -history -days 30`, and `tapoprobe -power -hours 700` for the power, in the middle of January, when the plugs are old enough. If it is more than 8 days, gaps can be filled for longer.
+- **When a plug is reset,** its hours become 0. If the plug's count for the month went up more during a gap than its hours add up to, the difference stays missing, and the Costs tab says so.
+
+#### Done when
+
+- [x] The hours from a real plug match the official app.
+- [x] A recorder from before an update is replaced when the window opens. (Checked in tests with real processes.)
+- [x] What is recorded, caught up and estimated can be told apart in the Graphs and Costs tabs and the export.
+- [x] The line with power is dashed where it was filled in. (Seen with the floater's figures on a copy of the real database.)
+- [ ] The gap of 25 to 26 December is filled for all five plugs, and the energy in it matches their counts for the month within 1 % or 10 Wh.
+- [ ] After recording was off for an hour or more, including midnight, the hours in the Graphs tab match the official app.
+- [x] Nothing is counted twice in the hours where a gap starts and ends.
+- [ ] A plug that was unreachable for an hour while recording went on is filled in too.
+- [x] Days on which the clocks change are right. (Checked in tests. When they go back, the plug counts the two hours with the same name as one, so each gets half.)
+- [x] A plug that refuses the request, or has the wrong time, changes nothing else.

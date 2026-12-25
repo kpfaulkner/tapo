@@ -257,7 +257,7 @@ func TestLoadBeforeAcrossDaylightSaving(t *testing.T) {
 				// Nothing is lost or counted twice.
 				want := 0.0
 				_, err = usage(t.Context(), s, "a", from.AddDate(0, 0, -7), v.To.AddDate(0, 0, -7), nil,
-					func(_ time.Time, kWh, _ float64) { want += kWh })
+					func(_ time.Time, kWh, _ float64, _ Origin) { want += kWh })
 				if got := sumOf(was.Energy); err != nil || math.Abs(got-want) > 1e-6 {
 					t.Errorf("%s from %v: %v kWh, want %v (error %v)", name, from, got, want, err)
 				}

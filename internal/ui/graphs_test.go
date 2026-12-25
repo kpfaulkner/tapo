@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,7 +194,7 @@ func TestTotalCostSoFar(t *testing.T) {
 			s.Power = append(s.Power, graph.Point{Start: start}) // no readings
 			s.CostSoFar = append(s.CostSoFar, graph.Point{Start: start, Value: v, OK: true})
 		}
-		s.Energy, s.Cost = s.Power, s.Power
+		s.Energy, s.Cost, s.CaughtUp, s.Estimated = s.Power, s.Power, s.Power, s.Power
 		return s
 	}
 	g.data = graph.Data{Priced: true, PerKWh: make([]float64, 3),
@@ -204,4 +205,19 @@ func TestTotalCostSoFar(t *testing.T) {
 	hover := g.powerChart.Widget().Bounds().Center()
 	h.MoveMouse(hover.X, hover.Y)
 	wantTexts(t, h, "Total cost so far ($)", "$1.50 so far", "$0.25 so far", "$1.75 so far")
+}
+
+func TestPowerFromThePlugIsMarked(t *testing.T) {
+	d := graph.Data{Priced: true, PerKWh: []float64{0.25, 0.25}}
+	s := graph.Series{Power: []graph.Point{{Value: 60, OK: true}, {Value: 60, OK: true, FromPlug: true}}}
+	for _, shows := range []int{linePower, lineCost} {
+		v := powerValues(d, s, shows)
+		if v[0].Dashed || strings.Contains(v[0].Text, "history") || !v[1].Dashed || v[1].Text != v[0].Text+" (plug's history)" {
+			t.Errorf("got %+v", v)
+		}
+	}
+	d.Priced = false
+	if v := powerValues(d, s, linePower); v[0].Dashed || !v[1].Dashed {
+		t.Errorf("without prices: %+v", v)
+	}
 }

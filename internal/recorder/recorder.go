@@ -253,6 +253,7 @@ func (r *recorder) start(ctx context.Context, key string, t monitor.Target) {
 	}
 	r.polls[key] = p
 	lastProblem := ""
+	c := &catchUp{recorder: r, device: t.Device}
 	go func() {
 		defer close(p.done)
 		monitor.Run(ctx, []monitor.Target{t}, r.Interval, func(s monitor.Status) {
@@ -276,6 +277,7 @@ func (r *recorder) start(ctx context.Context, key string, t monitor.Target) {
 			}
 			r.alerts.answered(p.mac, !p.missing.Load())
 			r.save(s)
+			c.check(ctx, s)
 		})
 	}()
 }

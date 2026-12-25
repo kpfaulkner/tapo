@@ -130,6 +130,24 @@ CREATE TABLE icon ( -- the one beside the clock, always one row
 	hinted INTEGER NOT NULL -- 1 if the user knows how to keep it in view
 );
 INSERT INTO icon VALUES (1, 0);
+`, `
+CREATE TABLE hour_use ( -- from the plug's own history, for hours with a gap in the readings
+	device_id   INTEGER NOT NULL REFERENCES device(id),
+	hour        INTEGER NOT NULL, -- start of the hour, Unix seconds
+	wh          INTEGER NOT NULL, -- in the whole hour
+	gap_wh      INTEGER NOT NULL, -- the part that was not recorded
+	gap_minutes INTEGER NOT NULL, -- without readings
+	PRIMARY KEY (device_id, hour)
+) WITHOUT ROWID;
+`, `
+ALTER TABLE recorder ADD COLUMN build TEXT NOT NULL DEFAULT ''; -- the program that runs
+`, `
+CREATE TABLE gap_power ( -- from the plug's own history, for times without readings
+	device_id INTEGER NOT NULL REFERENCES device(id),
+	at        INTEGER NOT NULL, -- when it was measured, Unix seconds
+	watts     INTEGER,          -- NULL if the plug does not know
+	PRIMARY KEY (device_id, at)
+) WITHOUT ROWID;
 `}
 
 // Device identifies a plug. The MAC address is what ties readings to it, as its

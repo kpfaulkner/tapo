@@ -32,6 +32,8 @@ type Value struct {
 	Value float64
 	Text  string // the value in words, shown when hovering
 	OK    bool   // false if there is no data, which leaves a gap
+	// Dashed makes the line to and from this value a dashed one.
+	Dashed bool
 }
 
 // Series is a line, or a part of every bar.
@@ -264,12 +266,21 @@ func (c *Chart) drawLines(cv render.Canvas, p plot, hover int) {
 	}
 }
 
-// drawLine draws a line through the values, broken where there are none.
+// drawLine draws a line through the values, broken where there are none and dashed
+// where they say so.
 func (c *Chart) drawLine(cv render.Canvas, p plot, s Series) {
 	colour := c.colour(s)
 	var points []geom.Point
+	dashed := false
 	draw := func() {
 		width := float64(lineWidth)
+		if dashed && len(points) > 1 {
+			for _, d := range dashes(points) {
+				cv.DrawPolyline(d, colour, width)
+			}
+			points = points[:0]
+			return
+		}
 		if len(points) == 1 { // a value alone is a dot, which has to stand out more
 			width *= 2
 		}
@@ -278,7 +289,18 @@ func (c *Chart) drawLine(cv render.Canvas, p plot, s Series) {
 	}
 	for i, v := range s.Values {
 		if v.OK {
-			points = append(points, geom.Point{X: p.x(i), Y: p.y(v.Value)})
+			at := geom.Point{X: p.x(i), Y: p.y(v.Value)}
+			if len(points) > 0 {
+				if part := v.Dashed || s.Values[i-1].Dashed; part != dashed {
+					if len(points) > 1 {
+						from := points[len(points)-1]
+						draw()
+						points = append(points, from)
+					}
+					dashed = part
+				}
+			}
+			points = append(points, at)
 		} else if len(points) > 0 {
 			draw()
 		}
@@ -286,6 +308,41 @@ func (c *Chart) drawLine(cv render.Canvas, p plot, s Series) {
 	if len(points) > 0 {
 		draw()
 	}
+}
+
+// dashes divides the line through points into dashes.
+func dashes(points []geom.Point) [][]geom.Point {
+	const dash, space = 5, 6 // the round ends make a dash longer by the width of the line
+	var out [][]geom.Point
+	on, left := true, float64(dash)
+	part := []geom.Point{points[0]}
+	for i, to := range points[1:] {
+		from := points[i]
+		length := math.Hypot(to.X-from.X, to.Y-from.Y)
+		for at := 0.0; at < length; {
+			step := min(left, length-at)
+			at += step
+			left -= step
+			p := geom.Point{X: from.X + (to.X-from.X)*at/length, Y: from.Y + (to.Y-from.Y)*at/length}
+			if on {
+				part = append(part, p)
+			}
+			if left > 0 {
+				continue
+			}
+			if on {
+				out = append(out, part)
+				left = space
+			} else {
+				part, left = []geom.Point{p}, dash
+			}
+			on = !on
+		}
+	}
+	if on && len(part) > 1 {
+		out = append(out, part)
+	}
+	return out
 }
 
 func (c *Chart) drawBars(cv render.Canvas, p plot, hover int) {

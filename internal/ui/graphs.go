@@ -566,14 +566,20 @@ func powerValues(d graph.Data, s graph.Series, shows int) []chart.Value {
 		return values(s.CostSoFar, func(i int) string { return formatCost(s.CostSoFar[i].Value) + " so far" })
 	}
 	out := values(s.Power, func(i int) string { return formatWatts(s.Power[i].Value) })
-	if !d.Priced {
-		return out
-	}
 	for i := range out {
+		out[i].Dashed = s.Power[i].FromPlug
+		if !d.Priced {
+			continue
+		}
 		cents := s.Power[i].Value / 1000 * d.PerKWh[i] * 100 // per hour
 		out[i].Text += ", " + formatRate(cents)
 		if shows == lineCost {
 			out[i].Value = cents
+		}
+	}
+	for i := range out {
+		if out[i].Dashed {
+			out[i].Text += " (plug's history)"
 		}
 	}
 	return out
@@ -590,7 +596,7 @@ func useValues(d graph.Data, s graph.Series, shows int) []chart.Value {
 		if d.Priced {
 			text += ", " + formatCost(s.Cost[i].Value)
 		}
-		return text
+		return text + originText(s.CaughtUp[i].Value, s.Estimated[i].Value)
 	})
 }
 

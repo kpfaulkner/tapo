@@ -72,6 +72,40 @@ func (p *Plug) Read(context.Context) (plug.Reading, error) {
 	}, nil
 }
 
+// History gives every hour the plug's usual load, as if it had always been on.
+func (p *Plug) History(_ context.Context, last time.Time, days int) (plug.History, error) {
+	if p.isOffline() {
+		return plug.History{}, errOffline
+	}
+	h := plug.History{Clock: time.Now().In(last.Location())}
+	y, m, d := last.Date()
+	for i := range days {
+		date := time.Date(y, m, d-days+1+i, 0, 0, 0, 0, last.Location())
+		hours := 24
+		if date.Format(time.DateOnly) == h.Clock.Format(time.DateOnly) {
+			hours = h.Clock.Hour() + 1
+		}
+		day := plug.HistoryDay{Date: date}
+		for range hours {
+			day.Wh = append(day.Wh, int(p.watts))
+		}
+		h.Days = append(h.Days, day)
+	}
+	return h, nil
+}
+
+// PowerHistory gives the plug's usual load, like History.
+func (p *Plug) PowerHistory(_ context.Context, from, to time.Time) ([]plug.PowerPoint, error) {
+	if p.isOffline() {
+		return nil, errOffline
+	}
+	var out []plug.PowerPoint
+	for at := from; at.Before(to); at = at.Add(plug.PowerStep) {
+		out = append(out, plug.PowerPoint{At: at, Watts: int(p.watts), OK: true})
+	}
+	return out, nil
+}
+
 func (p *Plug) isOffline() bool {
 	if p.cycle == 0 {
 		return false

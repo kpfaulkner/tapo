@@ -3,9 +3,11 @@ package chart
 import (
 	"fmt"
 	"image/color"
+	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/kpfaulkner/guie/geom"
 	"github.com/kpfaulkner/guie/guitest"
 	"github.com/kpfaulkner/guie/theme"
 	"github.com/kpfaulkner/guie/ui"
@@ -240,5 +242,35 @@ func TestCompared(t *testing.T) {
 		if rec = h.Step(); rec.HasText("Change") || !rec.HasText("No readings") {
 			t.Errorf("without readings: %q", rec.Texts())
 		}
+	}
+}
+
+func TestDashes(t *testing.T) {
+	// 22 long, around a corner: a dash of 5, a space of 6, twice.
+	got := dashes([]geom.Point{{X: 0, Y: 0}, {X: 13, Y: 0}, {X: 13, Y: 9}})
+	want := [][]geom.Point{{{X: 0, Y: 0}, {X: 5, Y: 0}}, {{X: 11, Y: 0}, {X: 13, Y: 0}, {X: 13, Y: 3}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestPartOfLineIsDashed(t *testing.T) {
+	c := NewLine()
+	v := values(1, 1, 1, 1, 1, 1)
+	v[2].Dashed, v[3].Dashed = true, true
+	h := show(c, v)
+	var whole, dashed int
+	var length float64
+	for _, op := range h.Step().OpsOfKind(guitest.OpDrawPolyline) {
+		if l := op.Points[len(op.Points)-1].X - op.Points[0].X; l > 10 {
+			whole++
+			length = l
+		} else {
+			dashed++
+		}
+	}
+	// From the 1st to the 2nd and the 5th to the 6th value. The 3 steps between are dashed.
+	if want := int(3 * length / 11); whole != 2 || dashed < want || dashed > want+1 {
+		t.Errorf("%d whole lines and %d dashes, want 2 and %d", whole, dashed, want)
 	}
 }

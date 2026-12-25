@@ -28,6 +28,7 @@ import (
 type application struct {
 	settings settings
 	program  string // path of this program
+	build    string // identifies this program exactly
 	entry    string // what the command to run at login is stored under
 	app      *ui.App
 	db       *store.Store // nil if it can't be opened
@@ -63,7 +64,7 @@ func runApp(ctx context.Context, s settings) error {
 		defer func() { _ = os.RemoveAll(dir) }()
 		s.db = filepath.Join(dir, "tapo.db")
 	}
-	a := &application{settings: s, app: app, entry: autostartName()}
+	a := &application{settings: s, app: app, entry: autostartName(), build: version.Build()}
 	var err error
 	if a.program, err = os.Executable(); err == nil {
 		err = a.open()
@@ -91,6 +92,7 @@ func (a *application) open() error {
 		c := a.settings.recordCommand(a.program)
 		return exec.Command(c[0], c[1:]...)
 	})
+	a.watcher.Build = a.build
 	return nil
 }
 

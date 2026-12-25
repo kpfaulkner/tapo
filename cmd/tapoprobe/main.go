@@ -4,6 +4,10 @@
 //	tapoprobe -discover                     list devices, no login needed
 //	tapoprobe                               read every energy plug found
 //	tapoprobe -interval 10s 192.168.1.20    poll the given plugs
+//	tapoprobe -history 192.168.1.20         print the use in each hour that a plug remembers
+//	tapoprobe -history -days 30             go back further than the usual 8 days
+//	tapoprobe -power 192.168.1.20           print the power every 5 minutes that a plug remembers
+//	tapoprobe -power -hours 100             go back further than the usual 24 hours
 //
 // Credentials are those of the Tapo app. They come from TAPO_USERNAME and
 // TAPO_PASSWORD, or are asked for.
@@ -31,6 +35,10 @@ func main() {
 	discoverOnly := flag.Bool("discover", false, "list devices and exit, without logging in")
 	wait := flag.Duration("wait", 5*time.Second, "how long to wait for discovery replies")
 	interval := flag.Duration("interval", 0, "keep polling at this interval (0 reads once)")
+	historyOnly := flag.Bool("history", false, "print the energy used in each hour, from the plug's own memory")
+	days := flag.Int("days", plug.MaxHistoryDays, "how many days to print with -history, including today")
+	powerOnly := flag.Bool("power", false, "print the power every 5 minutes, from the plug's own memory")
+	hours := flag.Int("hours", 24, "how many hours to print with -power")
 	showVersion := flag.Bool("version", false, "print the version")
 	flag.Parse()
 	if *showVersion {
@@ -38,15 +46,40 @@ func main() {
 		return
 	}
 
+	read := func(ctx context.Context, host string, account plug.Credentials) error {
+		return poll(ctx, host, account, *interval)
+	}
+	if (*historyOnly || *powerOnly) && (*days < 1 || *hours < 1 || *interval != 0 || *historyOnly && *powerOnly) {
+		fmt.Fprintln(os.Stderr, "tapoprobe: use one of -history and -power, with at least 1 for -days and -hours, and no -interval")
+		os.Exit(2)
+	}
+	if *powerOnly {
+		read = func(ctx context.Context, host string, account plug.Credentials) error {
+			return remembered(ctx, host, account, func(ctx context.Context, c source, now time.Time) (string, error) {
+				return readPower(ctx, c, *hours, now)
+			})
+		}
+	}
+	if *historyOnly {
+		read = func(ctx context.Context, host string, account plug.Credentials) error {
+			return remembered(ctx, host, account, func(ctx context.Context, c source, now time.Time) (string, error) {
+				return readHistory(ctx, c, *days, now)
+			})
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, flag.Args(), *discoverOnly, *wait, *interval); err != nil {
+	if err := run(ctx, flag.Args(), *discoverOnly, *wait, read); err != nil {
 		fmt.Fprintln(os.Stderr, "tapoprobe:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, hosts []string, discoverOnly bool, wait, interval time.Duration) error {
+// run finds the plugs, unless hosts names them, and calls read for all of them at
+// once.
+func run(ctx context.Context, hosts []string, discoverOnly bool, wait time.Duration,
+	read func(ctx context.Context, host string, account plug.Credentials) error) error {
 	if discoverOnly || len(hosts) == 0 {
 		dctx, cancel := context.WithTimeout(ctx, wait)
 		found, err := plug.Discover(dctx)
@@ -76,7 +109,7 @@ func run(ctx context.Context, hosts []string, discoverOnly bool, wait, interval 
 	var wg sync.WaitGroup
 	errs := make([]error, len(hosts))
 	for i, h := range hosts {
-		wg.Go(func() { errs[i] = poll(ctx, h, account, interval) })
+		wg.Go(func() { errs[i] = read(ctx, h, account) })
 	}
 	wg.Wait()
 	failed := 0

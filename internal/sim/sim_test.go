@@ -20,6 +20,16 @@ func TestEnergyFollowsPower(t *testing.T) {
 	})
 }
 
+func TestHistory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(90 * time.Minute) // the clock starts at midnight UTC
+		h, err := (&Plug{watts: 100}).History(t.Context(), time.Now().UTC(), 2)
+		if err != nil || len(h.Days) != 2 || len(h.Days[0].Wh) != 24 || len(h.Days[1].Wh) != 2 || h.Days[1].Wh[1] != 100 {
+			t.Errorf("got %+v, error %v", h, err)
+		}
+	})
+}
+
 func TestOfflineCycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := &Plug{cycle: 45 * time.Second, offline: 15 * time.Second}

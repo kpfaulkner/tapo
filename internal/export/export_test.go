@@ -117,3 +117,32 @@ func TestExport(t *testing.T) {
 		t.Errorf("%d files are left", len(files))
 	}
 }
+
+func TestExportSaysHowUseIsKnown(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "tapo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for hour, wh := range map[int]int{0: 0, 1: 10, 3: 70} {
+		if err := s.Save(t.Context(), store.Device{MAC: "a"}, store.Minute{Start: at(24, hour, 0), Samples: 1, TodayWh: new(wh)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SaveHours(t.Context(), "a", []store.Hour{{Start: at(24, 2, 0), Wh: 40, GapWh: 40, GapMinutes: 60}}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "out.csv")
+	if _, err := ToFile(t.Context(), path, s, Daily, 0, at(24, 4, 0)); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Cost ($),Of which from plug's history (kWh),Of which estimated (kWh)", ",0.07,,0.04,0.03\r\n"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("no %q in %s", want, b)
+		}
+	}
+}

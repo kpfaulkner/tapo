@@ -37,6 +37,10 @@ type Snapshot struct {
 // Watcher follows the recorder from the app, and starts it when it is not
 // running.
 type Watcher struct {
+	// Build identifies this program. If it is not empty, Run replaces a recorder that
+	// is another program, such as the one from before an update.
+	Build string
+
 	db      *store.Store
 	path    string // of the database
 	command func() *exec.Cmd
@@ -58,6 +62,7 @@ func (w *Watcher) Run(ctx context.Context, show func(Snapshot)) {
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
 	var lastStart time.Time
+	checked := false
 	for {
 		s, running, err := w.snapshot(ctx)
 		paused := false
@@ -74,6 +79,17 @@ func (w *Watcher) Run(ctx context.Context, show func(Snapshot)) {
 			s.Message = "Could not read the database: " + err.Error()
 		case running:
 			w.starts.Store(0)
+			// Only once, or two windows of different versions would go on replacing
+			// each other's recorder.
+			if !checked {
+				checked = true
+				var replaced bool
+				if replaced, err = w.replaceOther(ctx); err != nil {
+					s.Message = "Could not restart the recorder: " + err.Error()
+				} else if replaced {
+					s.Message = "Restarting the recorder, as this is another version..."
+				}
+			}
 		case paused:
 			s.Message = "Recording was stopped. Close and open this window to go on."
 		case w.starts.Load() < maxStarts || time.Since(lastStart) < startWait:
@@ -96,6 +112,19 @@ func (w *Watcher) Run(ctx context.Context, show func(Snapshot)) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// replaceOther makes a recorder that is another program end. Run then starts this
+// one.
+func (w *Watcher) replaceOther(ctx context.Context) (replaced bool, err error) {
+	if w.Build == "" {
+		return false, nil
+	}
+	build, err := w.db.RecorderBuild(ctx)
+	if err != nil || build == w.Build {
+		return false, err
+	}
+	return true, w.Restart(ctx)
 }
 
 func (w *Watcher) snapshot(ctx context.Context) (s Snapshot, running bool, err error) {

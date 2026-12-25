@@ -30,6 +30,7 @@ const discoveryWait = 3 * time.Second
 // runRecorder records until it is asked to stop. It does nothing if another
 // recorder is already running.
 func runRecorder(ctx context.Context, s settings) error {
+	s.build = version.Build()
 	db, err := s.open()
 	if err != nil {
 		logFailure(s, err)
@@ -108,7 +109,7 @@ func record(ctx context.Context, s settings, c recorder.Config, load func() (plu
 	if err != nil {
 		return fmt.Errorf("start recorder: %w", err)
 	}
-	if err := c.DB.StartRecorder(ctx); err != nil {
+	if err := c.DB.StartRecorder(ctx, s.build); err != nil {
 		return fmt.Errorf("start recorder: %w", err)
 	}
 	if s.simulate {

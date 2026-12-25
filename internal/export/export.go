@@ -103,7 +103,8 @@ func writeUse(ctx context.Context, c *csv.Writer, src Source, hourly bool, from,
 	if hourly {
 		heading, layout = "Start", timeLayout
 	}
-	if err := c.Write([]string{heading, "Plug", "MAC address", "Energy (kWh)", "Cost ($)"}); err != nil {
+	if err := c.Write([]string{heading, "Plug", "MAC address", "Energy (kWh)", "Cost ($)",
+		"Of which from plug's history (kWh)", "Of which estimated (kWh)"}); err != nil {
 		return 0, err
 	}
 	uses, err := graph.LoadUse(ctx, src, hourly, from, to)
@@ -119,7 +120,8 @@ func writeUse(ctx context.Context, c *csv.Writer, src Source, hourly bool, from,
 			if u.Cost[i].OK {
 				cost = number(u.Cost[i].Value)
 			}
-			if err := c.Write([]string{e.Start.Format(layout), text(u.Device.Name), text(u.Device.MAC), number(e.Value), cost}); err != nil {
+			if err := c.Write([]string{e.Start.Format(layout), text(u.Device.Name), text(u.Device.MAC), number(e.Value), cost,
+				number(u.CaughtUp[i].Value), number(u.Estimated[i].Value)}); err != nil {
 				return 0, err
 			}
 			rows++

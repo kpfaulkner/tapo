@@ -28,7 +28,7 @@ func TestUpgradeKeepsHistory(t *testing.T) {
 	if newest, err := s.Newest(t.Context()); err != nil || !newest.Equal(start) {
 		t.Errorf("newest %v, error %v", newest, err)
 	}
-	if err := s.StartRecorder(t.Context()); err != nil {
+	if err := s.StartRecorder(t.Context(), ""); err != nil {
 		t.Error(err)
 	}
 }
@@ -65,8 +65,11 @@ func TestRecorderState(t *testing.T) {
 	if err := s.RequestStop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.StartRecorder(ctx); err != nil {
+	if err := s.StartRecorder(ctx, "b1"); err != nil {
 		t.Fatal(err)
+	}
+	if build, err := s.RecorderBuild(ctx); build != "b1" || err != nil {
+		t.Errorf("build %q, error %v", build, err)
 	}
 	if stop, err := s.Beat(ctx, "no plugs"); stop || err != nil {
 		t.Errorf("stop %t, error %v", stop, err)
@@ -85,5 +88,44 @@ func TestRecorderState(t *testing.T) {
 	}
 	if seen, _, _ := s.Recorder(ctx); time.Since(seen) < time.Hour {
 		t.Errorf("seen %v after it ended", seen)
+	}
+}
+
+func TestHours(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "tapo.db"))
+	h := Hour{Start: start, Wh: 50, GapWh: 20, GapMinutes: 30}
+	if err := s.SaveHours(t.Context(), lamp.MAC, []Hour{h}); err == nil {
+		t.Error("saved for a plug that is not known")
+	}
+	save(t, s, lamp, Minute{Start: start, Samples: 1})
+	next := h
+	next.Start = start.Add(time.Hour)
+	for range 2 { // again is fine
+		if err := s.SaveHours(t.Context(), lamp.MAC, []Hour{next, h}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.Hours(t.Context(), lamp.MAC, start); err != nil || !reflect.DeepEqual(got, []Hour{h, next}) {
+		t.Errorf("got %+v, error %v", got, err)
+	}
+	if got, err := s.Hours(t.Context(), lamp.MAC, next.Start); err != nil || len(got) != 1 {
+		t.Errorf("later: got %+v, error %v", got, err)
+	}
+}
+
+func TestGapPower(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "tapo.db"))
+	power := []PowerAt{{At: start, Watts: 0, OK: true}, {At: start.Add(5 * time.Minute)}, {At: start.Add(10 * time.Minute), Watts: 9, OK: true}}
+	if err := s.SaveGapPower(t.Context(), lamp.MAC, power); err == nil {
+		t.Error("saved for a plug that is not known")
+	}
+	save(t, s, lamp, Minute{Start: start, Samples: 1})
+	for range 2 { // again is fine
+		if err := s.SaveGapPower(t.Context(), lamp.MAC, power); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.GapPower(t.Context(), lamp.MAC, start, power[2].At); err != nil || !reflect.DeepEqual(got, power[:2]) {
+		t.Errorf("got %+v, error %v", got, err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/kpfaulkner/tapo/internal/plug"
 	"github.com/kpfaulkner/tapo/internal/price"
 	"github.com/kpfaulkner/tapo/internal/store"
 )
@@ -17,6 +18,8 @@ type Source interface {
 	Power(ctx context.Context, mac string, from, to time.Time, step time.Duration) (map[int]float64, error)
 	Totals(ctx context.Context, mac string, from, to time.Time, fn func(store.Total)) error
 	First(ctx context.Context) (time.Time, error)
+	Hours(ctx context.Context, mac string, from time.Time) ([]store.Hour, error)
+	GapPower(ctx context.Context, mac string, from, to time.Time) ([]store.PowerAt, error)
 	MonthTotal(ctx context.Context, mac string, from, to time.Time) (int, error)
 	Prices(ctx context.Context) (price.Book, error)
 	Cycle(ctx context.Context) (price.Cycle, error)
@@ -62,6 +65,9 @@ type Point struct {
 	Start time.Time
 	Value float64
 	OK    bool
+	// FromPlug is for power that was not recorded, but comes from the plug's own
+	// history: what it measured every PowerStep, rather than an average.
+	FromPlug bool
 }
 
 // Series is what the graphs show of one plug, or of several combined.
@@ -70,6 +76,9 @@ type Series struct {
 	Power  []Point // average, in watts
 	Energy []Point // used, in kWh
 	Cost   []Point // of that energy, in dollars. Never OK if there are no prices.
+	// CaughtUp and Estimated are the parts of Energy that were not recorded as they
+	// were used. See Origin.
+	CaughtUp, Estimated []Point
 	// CostSoFar has the same periods as Power. Each is the cost in dollars from
 	// the start of the first period to the end of that one. It is OK from the first
 	// known use onwards, also while there are no readings, and never without prices.
@@ -147,6 +156,7 @@ func averagePrices(book price.Book, points []Point, step time.Duration, now time
 }
 
 // loadPower fills in the empty points, which are step long, with readings until end.
+// Points without any get what the plug remembers.
 func loadPower(ctx context.Context, src Source, mac string, step time.Duration, end time.Time, points []Point) error {
 	power, err := src.Power(ctx, mac, points[0].Start, end, step)
 	if err != nil {
@@ -155,6 +165,27 @@ func loadPower(ctx context.Context, src Source, mac string, step time.Duration, 
 	for i, mw := range power {
 		if i < len(points) {
 			points[i].Value, points[i].OK = mw/1000, true
+		}
+	}
+
+	remembered, err := src.GapPower(ctx, mac, points[0].Start.Add(1-plug.PowerStep), end)
+	if err != nil {
+		return err
+	}
+	counts := make([]int, len(points))
+	for _, p := range remembered {
+		if !p.OK {
+			continue
+		}
+		// It is taken to last until the next one, which can be several points.
+		for t := p.At; t.Before(p.At.Add(plug.PowerStep)) && t.Before(end); t = t.Add(min(step, plug.PowerStep)) {
+			i := periodAt(points, t)
+			if i < 0 || !t.Before(points[i].Start.Add(step)) || points[i].OK && !points[i].FromPlug {
+				continue
+			}
+			counts[i]++
+			points[i].Value += (float64(p.Watts) - points[i].Value) / float64(counts[i])
+			points[i].OK, points[i].FromPlug = true, true
 		}
 	}
 	return nil
@@ -170,14 +201,16 @@ func loadUsage(ctx context.Context, src Source, book price.Book, end time.Time, 
 		return out
 	}
 	s.Cost, s.CostSoFar = empty(s.Energy), empty(s.Power)
+	s.CaughtUp, s.Estimated = empty(s.Energy), empty(s.Energy)
 	// The points and the bars don't start at the same time.
 	from := s.Energy[0].Start
 	if s.Power[0].Start.Before(from) {
 		from = s.Power[0].Start
 	}
 	priced := len(book) > 0
-	known, err := usage(ctx, src, s.Device.MAC, from, end, book, func(at time.Time, kWh, cost float64) {
+	known, err := usage(ctx, src, s.Device.MAC, from, end, book, func(at time.Time, kWh, cost float64, o Origin) {
 		if i := periodAt(s.Energy, at); i >= 0 {
+			addOrigin(s.CaughtUp, s.Estimated, i, kWh, o)
 			s.Energy[i].Value += kWh
 			s.Energy[i].OK = true
 			s.Cost[i].Value += cost
@@ -195,6 +228,18 @@ func loadUsage(ctx context.Context, src Source, book price.Book, end time.Time, 
 		s.CostSoFar[i].OK = s.CostSoFar[i].OK || before.OK
 	}
 	return err
+}
+
+// addOrigin adds energy to period i of the points for its origin, if there are any.
+func addOrigin(caughtUp, estimated []Point, i int, kWh float64, o Origin) {
+	switch o {
+	case CaughtUp:
+		caughtUp[i].Value += kWh
+		caughtUp[i].OK = true
+	case Estimated:
+		estimated[i].Value += kWh
+		estimated[i].OK = true
+	}
 }
 
 // periodAt returns the index of the last period starting at or before a time, or
@@ -216,6 +261,7 @@ func Combine(plugs []Series) Series {
 			for i, v := range points(p) {
 				sum[i].Value += v.Value
 				sum[i].OK = sum[i].OK || v.OK
+				sum[i].FromPlug = sum[i].FromPlug || v.FromPlug
 			}
 		}
 		return sum
@@ -225,39 +271,47 @@ func Combine(plugs []Series) Series {
 		Energy:    add(func(s Series) []Point { return s.Energy }),
 		Cost:      add(func(s Series) []Point { return s.Cost }),
 		CostSoFar: add(func(s Series) []Point { return s.CostSoFar }),
+		CaughtUp:  add(func(s Series) []Point { return s.CaughtUp }),
+		Estimated: add(func(s Series) []Point { return s.Estimated }),
 	}
 }
 
-// usage calls fn with all the energy a plug used from one time to another, and
-// its cost in dollars. known is how much of that time this covers.
+// usage calls fn with all the energy a plug used from one time to another, its cost
+// in dollars, and how that is known. known is how much of that time this covers.
 func usage(ctx context.Context, src Source, mac string, from, to time.Time, book price.Book,
-	fn func(at time.Time, kWh, cost float64)) (known time.Duration, err error) {
+	fn func(at time.Time, kWh, cost float64, o Origin)) (known time.Duration, err error) {
 	err = usageAndSpans(ctx, src, mac, from, to, book, fn, func(start, end time.Time) { known += end.Sub(start) })
 	return known, err
 }
 
 // usageAndSpans is like usage, but calls span with each time that is covered.
 func usageAndSpans(ctx context.Context, src Source, mac string, from, to time.Time, book price.Book,
-	fn func(at time.Time, kWh, cost float64), span func(start, end time.Time)) error {
+	fn func(at time.Time, kWh, cost float64, o Origin), span func(start, end time.Time)) error {
+	// All hours of a day are needed to divide the use in a gap, also those before
+	// from.
+	hours, err := loadHours(ctx, src, mac, alignDown(from.In(to.Location()), day))
+	if err != nil {
+		return err
+	}
 	var prev *store.Total
 	return src.Totals(ctx, mac, from, to, func(t store.Total) {
-		start := use(prev, t, to.Location(), func(at time.Time, wh float64) {
+		use(prev, t, to.Location(), hours, func(at time.Time, wh float64, o Origin) {
 			if at.Before(from) || !at.Before(to) {
 				return
 			}
 			perKWh, _ := book.At(at)
-			fn(at, wh/1000, wh/1000*float64(perKWh)/1e6)
+			fn(at, wh/1000, wh/1000*float64(perKWh)/1e6, o)
+		}, func(start, end time.Time) {
+			if start.Before(from) {
+				start = from
+			}
+			if to.Before(end) {
+				end = to
+			}
+			if start.Before(end) {
+				span(start, end)
+			}
 		})
-		if start.Before(from) {
-			start = from
-		}
-		end := t.Minute.Add(time.Minute)
-		if to.Before(end) {
-			end = to
-		}
-		if start.Before(end) {
-			span(start, end)
-		}
 		prev = &t
 	})
 }
@@ -278,39 +332,37 @@ func periods(now time.Time, step time.Duration, n int) []Point {
 	return out
 }
 
-// longGap is how far apart readings must be before the energy used between them
-// is spread over that time. For shorter gaps a new day only shows as a drop in
-// the total, as the plug's clock can be slightly behind ours at midnight.
-const longGap = 10 * time.Minute
+// LongGap is how far apart readings must be before it is not known when the energy
+// between them was used. For shorter gaps a new day only shows as a drop in the
+// total, as the plug's clock can be slightly behind ours at midnight.
+const LongGap = 10 * time.Minute
+
+const longGap = LongGap
 
 // use calls fn with the energy used between two totals, in Wh, and when. After a
-// long gap that is an estimate: it is spread evenly. The plug's count starts again
-// from zero each day, so if the app missed the change of day, what was used
-// before midnight is unknown and left out. prev is nil for the first reading ever.
-// It returns since when the use is known.
-func use(prev *store.Total, next store.Total, loc *time.Location, fn func(at time.Time, wh float64)) (known time.Time) {
+// long gap that comes from the plug's own history, if hours has it. Otherwise it is
+// an estimate: the use is spread evenly. The plug's count starts again from zero
+// each day, so without that history, what was used before a midnight in a gap is
+// unknown and left out. prev is nil for the first reading ever. It calls span with
+// each time for which the use is known.
+func use(prev *store.Total, next store.Total, loc *time.Location, hours plugHours,
+	fn func(at time.Time, wh float64, o Origin), span func(start, end time.Time)) {
 	at := next.Minute.In(loc)
-	y, m, d := at.Date()
-	midnight := time.Date(y, m, d, 0, 0, 0, 0, loc)
-
-	wh, from := next.TodayWh, midnight
-	known = midnight
-	if prev != nil {
-		gap := next.Minute.Sub(prev.Minute)
-		if gap <= longGap || !prev.Minute.Before(midnight) {
-			if next.TodayWh >= prev.TodayWh {
-				wh -= prev.TodayWh
-			}
-			from = prev.Minute.In(loc).Add(time.Minute)
-			known = from
-		}
-		if gap <= longGap {
-			from = at
-		}
+	midnight := alignDown(at, day)
+	wh := next.TodayWh
+	if prev == nil {
+		useInGap(midnight, midnight, at, float64(wh), nil, fn, span)
+		return
 	}
-	n := int(at.Sub(from)/time.Minute) + 1
-	for i := range n {
-		fn(from.Add(time.Duration(i)*time.Minute), float64(wh)/float64(n))
+	gap := next.Minute.Sub(prev.Minute)
+	if (gap <= longGap || !prev.Minute.Before(midnight)) && wh >= prev.TodayWh {
+		wh -= prev.TodayWh
 	}
-	return known
+	from := prev.Minute.In(loc).Add(time.Minute)
+	if gap <= longGap {
+		fn(at, float64(wh), Recorded)
+		span(from, at.Add(time.Minute))
+		return
+	}
+	useInGap(from, midnight, at, float64(wh), hours, fn, span)
 }

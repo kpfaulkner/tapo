@@ -200,7 +200,7 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			os.Exit(1)
 		}
-		if err := db.StartRecorder(context.Background()); err != nil {
+		if err := db.StartRecorder(context.Background(), os.Getenv("TAPO_TEST_BUILD")); err != nil {
 			os.Exit(1)
 		}
 		_ = Run(context.Background(), Config{DB: db, Interval: 50 * time.Millisecond, Log: log.New(io.Discard, "", 0),
@@ -238,6 +238,59 @@ func TestWatcherStartsAndStopsRecorder(t *testing.T) {
 	}
 	if w.children.Load() != 0 {
 		t.Error("the recorder is still running")
+	}
+}
+
+// After an update, the old recorder is still running.
+func TestOtherVersionOfTheRecorderIsReplaced(t *testing.T) {
+	db, path := openDB(t)
+	recorderOf := func(build string) *exec.Cmd {
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "TAPO_TEST_RECORDER="+path, "TAPO_TEST_BUILD="+build)
+		return cmd
+	}
+	old := NewWatcher(db, path, func() *exec.Cmd { return recorderOf("") }) // one that doesn't say
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the old recorder", func() bool {
+		seen, _, err := db.Recorder(t.Context())
+		return err == nil && time.Since(seen) < staleAfter
+	})
+	w := NewWatcher(db, path, func() *exec.Cmd { return recorderOf("new") })
+	w.Build = "new"
+	watch := func(until func(Snapshot) bool) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		shown, done := make(chan Snapshot, 100), make(chan struct{})
+		go func() {
+			defer close(done)
+			w.Run(ctx, func(s Snapshot) { shown <- s })
+		}()
+		eventually(t, "the recorder", func() bool { return until(<-shown) })
+		cancel()
+		<-done
+	}
+	watch(func(s Snapshot) bool {
+		build, err := db.RecorderBuild(t.Context())
+		return err == nil && build == "new" && len(s.Plugs) == 1 && s.Plugs[0].Err == nil
+	})
+	eventually(t, "the old one to end", func() bool { return old.children.Load() == 0 })
+
+	// The same version is left alone.
+	n := 0
+	watch(func(s Snapshot) bool {
+		if s.Message != "" {
+			t.Errorf("message %q", s.Message)
+		}
+		n++
+		return n == 4
+	})
+	if w.children.Load() != 1 || w.starts.Load() != 0 {
+		t.Errorf("%d recorders, %d starts", w.children.Load(), w.starts.Load())
+	}
+	if err := w.Stop(); err != nil {
+		t.Fatal(err)
 	}
 }
 

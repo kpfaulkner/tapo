@@ -58,6 +58,9 @@ type Costs struct {
 	// for months, and is more than KWh if some was used while nothing recorded.
 	Counted float64
 
+	// The parts of KWh that were not recorded as they were used. See Origin.
+	CaughtUp, Estimated float64
+
 	From, To time.Time
 }
 
@@ -81,7 +84,13 @@ func loadCosts(ctx context.Context, src Source, from, to time.Time, month bool) 
 	c := Costs{Priced: len(book) > 0, From: from, To: to}
 	for _, d := range devices {
 		plug := PlugCost{Device: d}
-		plug.Known, err = usage(ctx, src, d.MAC, from, to, book, func(_ time.Time, kWh, cost float64) {
+		plug.Known, err = usage(ctx, src, d.MAC, from, to, book, func(_ time.Time, kWh, cost float64, o Origin) {
+			switch o {
+			case CaughtUp:
+				c.CaughtUp += kWh
+			case Estimated:
+				c.Estimated += kWh
+			}
 			plug.KWh += kWh
 			plug.Cost += cost
 		})

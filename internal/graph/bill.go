@@ -78,7 +78,7 @@ func loadHabit(ctx context.Context, src Source, mac string, now time.Time) (*hab
 	h := &habit{days: map[time.Time]bool{}}
 	today := alignDown(now, day)
 	err := usageAndSpans(ctx, src, mac, today.AddDate(0, 0, -usualDays), now, nil,
-		func(at time.Time, kWh, _ float64) { h.kWh[slotOf(at)] += kWh },
+		func(at time.Time, kWh, _ float64, _ Origin) { h.kWh[slotOf(at)] += kWh },
 		func(start, end time.Time) {
 			for t := start.In(now.Location()); t.Before(end); {
 				next := alignDown(t, time.Hour).Add(time.Hour)

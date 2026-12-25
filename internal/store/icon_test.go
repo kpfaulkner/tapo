@@ -46,7 +46,7 @@ func TestPause(t *testing.T) {
 	if err := s.Pause(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.StartRecorder(ctx); err != nil { // as at the next login
+	if err := s.StartRecorder(ctx, ""); err != nil { // as at the next login
 		t.Fatal(err)
 	}
 	wantPaused("after starting", false)
