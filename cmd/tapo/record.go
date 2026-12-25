@@ -32,6 +32,7 @@ const discoveryWait = 3 * time.Second
 func runRecorder(ctx context.Context, s settings) error {
 	db, err := s.open()
 	if err != nil {
+		logFailure(s, err)
 		return err
 	}
 	defer func() { _ = db.Close() }()
@@ -70,9 +71,43 @@ func runRecorder(ctx context.Context, s settings) error {
 	return nil
 }
 
+// logFailure logs why the recorder can't start. When it was started at login,
+// nobody sees it otherwise.
+func logFailure(s settings, problem error) {
+	if s.db == "" {
+		return
+	}
+	f, err := recorder.OpenLog(filepath.Join(filepath.Dir(s.db), "recorder.log"))
+	if err != nil {
+		return
+	}
+	log.New(f, "", log.LstdFlags).Printf("recorder version %s could not start: %v", version.String(), problem)
+}
+
+// fixedTargets returns the plugs at the given addresses. live is what the last
+// recorder knew, which tells which plug it is if one doesn't answer.
+func fixedTargets(hosts []string, live []store.Live, connect func(addr string) monitor.Device) []monitor.Target {
+	var out []monitor.Target
+	for _, h := range slices.Compact(slices.Sorted(slices.Values(hosts))) {
+		t := monitor.Target{Addr: h, Device: connect(h)}
+		for _, l := range live {
+			if l.Address == h {
+				t.Info = plug.Info{MAC: l.Device.MAC, Name: l.Device.Name, Model: l.Device.Model}
+			}
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
 // record sets up the plugs in c and records until it is asked to stop. load
 // returns the login.
 func record(ctx context.Context, s settings, c recorder.Config, load func() (plug.Credentials, error)) error {
+	// StartRecorder clears this.
+	live, err := c.DB.Live(ctx)
+	if err != nil {
+		return fmt.Errorf("start recorder: %w", err)
+	}
 	if err := c.DB.StartRecorder(ctx); err != nil {
 		return fmt.Errorf("start recorder: %w", err)
 	}
@@ -88,10 +123,7 @@ func record(ctx context.Context, s settings, c recorder.Config, load func() (plu
 		}
 		c.Find = findPlugs
 		c.Connect = func(addr string) monitor.Device { return plug.NewClient(addr, account) }
-		slices.Sort(s.hosts)
-		for _, h := range slices.Compact(s.hosts) {
-			c.Fixed = append(c.Fixed, monitor.Target{Addr: h, Device: c.Connect(h)})
-		}
+		c.Fixed = fixedTargets(s.hosts, live, c.Connect)
 	}
 	return recorder.Run(ctx, c)
 }

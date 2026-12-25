@@ -117,7 +117,7 @@ func Run(ctx context.Context, c Config) error {
 	}()
 
 	for _, t := range c.Fixed {
-		r.start(ctx, t.Addr, t.Addr, t.Device)
+		r.start(ctx, t.Addr, t)
 	}
 	type result struct {
 		plugs []Plug
@@ -240,11 +240,12 @@ func (r *recorder) found(ctx context.Context, plugs []Plug, err error) {
 			}
 		}
 		r.Log.Printf("polling plug %s at %s", f.Key, f.Addr)
-		r.start(ctx, f.Key, f.Addr, r.Connect(f.Addr))
+		r.start(ctx, f.Key, monitor.Target{Addr: f.Addr, Device: r.Connect(f.Addr)})
 	}
 }
 
-func (r *recorder) start(ctx context.Context, key, addr string, d monitor.Device) {
+func (r *recorder) start(ctx context.Context, key string, t monitor.Target) {
+	addr := t.Addr
 	ctx, cancel := context.WithCancel(ctx)
 	p := &polling{addr: addr, cancel: cancel, done: make(chan struct{})}
 	if len(r.Fixed) == 0 {
@@ -254,7 +255,7 @@ func (r *recorder) start(ctx context.Context, key, addr string, d monitor.Device
 	lastProblem := ""
 	go func() {
 		defer close(p.done)
-		monitor.Run(ctx, []monitor.Target{{Addr: addr, Device: d}}, r.Interval, func(s monitor.Status) {
+		monitor.Run(ctx, []monitor.Target{t}, r.Interval, func(s monitor.Status) {
 			problem := ""
 			if s.Err != nil {
 				problem = s.Err.Error()

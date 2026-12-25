@@ -72,9 +72,10 @@ func (a *application) setKeep(on bool) error {
 	return autostart.Set(a.entry, a.settings.recordCommand(a.program))
 }
 
-// followMove corrects the command that runs at login if this program was moved.
-func (a *application) followMove() {
-	command := movedCommand(a.kept(), a.program)
+// followMove corrects the command that runs at login if this program was moved,
+// or if it has just upgraded the database, which the program there can't open.
+func (a *application) followMove(upgraded bool) {
+	command := movedCommand(a.kept(), a.program, upgraded)
 	if command == nil {
 		return
 	}
@@ -85,12 +86,12 @@ func (a *application) followMove() {
 
 // movedCommand returns the command with program in place of the one it names, or
 // nil if that still exists. It may then be another copy that was chosen on
-// purpose.
-func movedCommand(command []string, program string) []string {
-	if len(command) == 0 {
+// purpose, unless it no longer works.
+func movedCommand(command []string, program string, broken bool) []string {
+	if len(command) == 0 || command[0] == program {
 		return nil
 	}
-	if _, err := os.Stat(command[0]); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(command[0]); !broken && !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return append([]string{program}, command[1:]...)

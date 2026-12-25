@@ -12,9 +12,9 @@ import (
 // Backup is how backups are made, and how the last one went. The recorder makes
 // them, and the app chooses how.
 type Backup struct {
-	Enabled   bool   // make one every day
-	Folder    string // empty for the usual one
-	Requested bool   // make one now
+	Enabled  bool   // make one every day
+	Folder   string // empty for the usual one
+	Requests int    // for one now, that have not been answered
 
 	LastAt       time.Time // when the last good one was made, or zero
 	Problem      string    // with the last attempt, or a warning about a good one
@@ -27,7 +27,7 @@ func (s *Store) Backup(ctx context.Context) (Backup, error) {
 	var last, failing int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT enabled, folder, requested, last_at, problem, failing_since FROM backup`).Scan(
-		&b.Enabled, &b.Folder, &b.Requested, &last, &b.Problem, &failing)
+		&b.Enabled, &b.Folder, &b.Requests, &last, &b.Problem, &failing)
 	b.LastAt, b.FailingSince = timeOrZero(last), timeOrZero(failing)
 	return b, err
 }
@@ -47,22 +47,26 @@ func (s *Store) SetBackup(ctx context.Context, enabled bool, folder string) erro
 
 // RequestBackup asks the recorder to make a backup now.
 func (s *Store) RequestBackup(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE backup SET requested = 1")
+	_, err := s.db.ExecContext(ctx, "UPDATE backup SET requested = requested + 1")
 	return err
 }
 
-// BackupMade records a good backup. warning is empty if there is none.
-func (s *Store) BackupMade(ctx context.Context, at time.Time, warning string) error {
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE backup SET requested = 0, last_at = ?, problem = ?, failing_since = 0`, at.Unix(), warning)
+// answered keeps requests that were made after the backup started, as they can be
+// for another folder. Its argument is how many there were then.
+const answered = "requested = CASE requested WHEN ? THEN 0 ELSE requested END"
+
+// BackupMade records a good backup. warning is empty if there is none, and
+// requests is what Backup returned when it started.
+func (s *Store) BackupMade(ctx context.Context, at time.Time, requests int, warning string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE backup SET "+answered+", last_at = ?, problem = ?, failing_since = 0",
+		requests, at.Unix(), warning)
 	return err
 }
 
-// BackupFailed records why no backup could be made.
-func (s *Store) BackupFailed(ctx context.Context, at time.Time, problem string) error {
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE backup SET requested = 0, problem = ?,
-			failing_since = CASE failing_since WHEN 0 THEN ? ELSE failing_since END`, problem, at.Unix())
+// BackupFailed records why no backup could be made. requests is as for BackupMade.
+func (s *Store) BackupFailed(ctx context.Context, at time.Time, requests int, problem string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE backup SET "+answered+`, problem = ?,
+			failing_since = CASE failing_since WHEN 0 THEN ? ELSE failing_since END`, requests, problem, at.Unix())
 	return err
 }
 

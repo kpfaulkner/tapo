@@ -34,13 +34,19 @@ func TestKeepsFrom(t *testing.T) {
 func TestMovedCommand(t *testing.T) {
 	existing := t.TempDir()
 	missing := filepath.Join(existing, "tapo.exe")
-	if got := movedCommand([]string{missing, "-record", "-db", "x"}, "new"); !slices.Equal(got, []string{"new", "-record", "-db", "x"}) {
+	if got := movedCommand([]string{missing, "-record", "-db", "x"}, "new", false); !slices.Equal(got, []string{"new", "-record", "-db", "x"}) {
 		t.Errorf("moved: %q", got)
 	}
-	if got := movedCommand([]string{existing, "-record"}, "new"); got != nil {
+	if got := movedCommand([]string{existing, "-record"}, "new", false); got != nil {
 		t.Errorf("another copy: %q", got)
 	}
-	if got := movedCommand(nil, "new"); got != nil {
+	if got := movedCommand([]string{existing, "-record"}, "new", true); !slices.Equal(got, []string{"new", "-record"}) {
+		t.Errorf("another copy that can't open the database: %q", got)
+	}
+	if got := movedCommand([]string{existing, "-record"}, existing, true); got != nil {
+		t.Errorf("this copy: %q", got)
+	}
+	if got := movedCommand(nil, "new", true); got != nil {
 		t.Errorf("not kept: %q", got)
 	}
 }
@@ -79,11 +85,11 @@ func TestKeepRecording(t *testing.T) {
 	// The program was moved, but the options stay.
 	moved := &application{settings: a.settings, program: `C:\new\tapo.exe`, entry: entry}
 	moved.settings.db = `c:\My Data\TAPO.db` // the same to Windows
-	other.followMove()
+	other.followMove(true)
 	if got := command(); got[0] != a.program {
 		t.Errorf("the app for another database changed it to %q", got)
 	}
-	moved.followMove()
+	moved.followMove(false)
 	if got, want := command(), a.settings.recordCommand(moved.program); !slices.Equal(got, want) {
 		t.Errorf("after moving: runs %q at login, want %q", got, want)
 	}

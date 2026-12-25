@@ -22,16 +22,36 @@ type Device interface {
 type Target struct {
 	Addr   string
 	Device Device
+	Info   plug.Info // what is already known about it, if anything
 }
 
 // Status is the latest knowledge about one plug. When Err is set, Info and
-// Reading hold the last good values, or are zero if there never were any.
+// Reading hold the last good values, or are zero if there never were any. Energy
+// of a day or month that is over is left out.
 type Status struct {
 	Addr    string
 	Time    time.Time // when the poll finished
 	Info    plug.Info
 	Reading plug.Reading
 	Err     error
+}
+
+// Outdated returns s without the energy of a day or month that is over. read is
+// when the reading was made, and s.Time is now.
+func (s Status) Outdated(read time.Time) Status {
+	if s.Reading.Usage == nil {
+		return s
+	}
+	u := *s.Reading.Usage // others may have the same pointer
+	year, month, day := s.Time.Date()
+	switch y, m, d := read.Date(); {
+	case y != year || m != month:
+		u.TodayWh, u.MonthWh = 0, 0
+	case d != day:
+		u.TodayWh = 0
+	}
+	s.Reading.Usage = &u
+	return s
 }
 
 // Run polls every target at the given interval until ctx is done, calling report
@@ -49,7 +69,8 @@ func Run(ctx context.Context, targets []Target, interval time.Duration, report f
 func poll(ctx context.Context, t Target, interval time.Duration, report func(Status)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	s := Status{Addr: t.Addr}
+	s := Status{Addr: t.Addr, Info: t.Info}
+	var read time.Time // the last good reading
 	for {
 		info, reading, err := sample(ctx, t.Device)
 		if ctx.Err() != nil {
@@ -57,7 +78,9 @@ func poll(ctx context.Context, t Target, interval time.Duration, report func(Sta
 		}
 		s.Time, s.Err = time.Now(), err
 		if err == nil {
-			s.Info, s.Reading = info, reading
+			s.Info, s.Reading, read = info, reading, s.Time
+		} else {
+			s = s.Outdated(read)
 		}
 		report(s)
 		if errors.Is(err, plug.ErrAuthRejected) {

@@ -78,9 +78,10 @@ func NewWindow(app *ui.App, o Options) *Window {
 	})
 
 	w.alerts = NewAlerts(app, o.Source, func(r alert.Rule, devices []store.Device) {
+		w.alerts.SetActive(false) // the form covers it
 		showRule(app, o.Source, r, devices, func() {
 			app.SetContent(w.Widget())
-			w.alerts.Refresh()
+			w.alerts.SetActive(true)
 		})
 	})
 	w.data = NewData(app, o.Source, o.Restorer)
@@ -149,7 +150,7 @@ func (w *Window) Show(s recorder.Snapshot) {
 	w.view.SetNote(note)
 	w.view.Show(s.Plugs)
 	w.graphs.Show(s.Plugs)
-	if s.Backup != (store.Backup{}) { // the database could be read
+	if s.Read {
 		w.data.Show(s.Backup)
 		w.view.SetAlerts(s.Alerts.Unseen)
 		w.alerts.Show(s.Alerts)

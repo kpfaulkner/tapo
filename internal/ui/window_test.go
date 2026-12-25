@@ -92,7 +92,7 @@ func TestIconSetting(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.LastAt = time.Now() // as if it was made
-		w.Show(recorder.Snapshot{Backup: b, Icon: state()})
+		w.Show(recorder.Snapshot{Read: true, Backup: b, Icon: state()})
 	}
 	const box = "Show an icon beside the clock"
 	if h.Step().HasText(iconHint) {

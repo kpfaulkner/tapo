@@ -66,6 +66,7 @@ func (a *application) replaceDatabase(folder string) (note string, err error) {
 		if icon, err = a.db.Icon(context.Background()); err != nil {
 			return "", err
 		}
+		a.stopped = true
 		if err := a.watcher.Stop(); err != nil {
 			return "", err
 		}

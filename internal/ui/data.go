@@ -117,11 +117,11 @@ func (d *Data) Show(b store.Backup) {
 	if !b.LastAt.IsZero() {
 		last = "Last backup: " + b.LastAt.Format("Mon 2 Jan 2006 15:04")
 	}
-	if b.Requested {
+	if b.Requests > 0 {
 		last = "Backing up..."
 	}
 	d.last.SetText(last)
-	d.backUp.SetEnabled(!b.Requested)
+	d.backUp.SetEnabled(b.Requests == 0)
 	problem := b.Problem
 	if !b.FailingSince.IsZero() {
 		problem = "The last backup failed: " + problem

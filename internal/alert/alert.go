@@ -141,9 +141,12 @@ func (c *Checker) Pending(last, now time.Time) (Event, bool) {
 	if c.Rule.Kind == Finished {
 		return e, now.Sub(e.At) <= MaxGap && last.Before(e.Since)
 	}
-	// A condition that already held at the first reading started before it, so it
-	// has been alerted at a time that is no longer known.
-	return e, c.given && !c.since.Equal(c.first) && last.Before(e.Since)
+	if !c.given {
+		return Event{}, false
+	}
+	// A condition that already held at the first reading started before it, so an
+	// earlier alert can have been about it.
+	return e, last.IsZero() || !c.since.Equal(c.first) && last.Before(e.Since)
 }
 
 // Trial is what a rule would have done in the past.

@@ -74,7 +74,9 @@ type Series struct {
 	// the start of the first period to the end of that one. It is OK from the first
 	// known use onwards, also while there are no readings, and never without prices.
 	CostSoFar []Point
-	// Complete is whether nearly all use in the bars was recorded.
+	// Known is for how long the use in the bars was recorded, and Complete whether
+	// that is nearly all of it.
+	Known    time.Duration
 	Complete bool
 }
 
@@ -186,7 +188,7 @@ func loadUsage(ctx context.Context, src Source, book price.Book, end time.Time, 
 			s.CostSoFar[i].OK = priced
 		}
 	})
-	s.Complete = complete(known, end.Sub(from))
+	s.Known, s.Complete = known, complete(known, end.Sub(from))
 	for i := 1; i < len(s.CostSoFar); i++ {
 		before := s.CostSoFar[i-1]
 		s.CostSoFar[i].Value += before.Value

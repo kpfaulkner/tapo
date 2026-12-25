@@ -23,9 +23,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
+	"github.com/kpfaulkner/tapo/internal/autostart"
 	"github.com/kpfaulkner/tapo/internal/recorder"
 	"github.com/kpfaulkner/tapo/internal/store"
 	"github.com/kpfaulkner/tapo/internal/version"
@@ -124,5 +126,11 @@ func stopRecorder(s settings) error {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	return recorder.NewWatcher(db, s.db, nil).Stop()
+	err = recorder.NewWatcher(db, s.db, nil).Stop()
+	if program, programErr := os.Executable(); programErr == nil {
+		if ok, _ := keepsFrom(runtime.GOOS, program); ok && autostart.Supported {
+			(&application{settings: s, program: program, entry: autostartName()}).followMove(db.Upgraded())
+		}
+	}
+	return err
 }

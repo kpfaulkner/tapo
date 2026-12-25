@@ -110,7 +110,8 @@ func NewAlerts(app *ui.App, source Source, edit func(alert.Rule, []store.Device)
 // Widget returns the widget to show in the tab.
 func (a *Alerts) Widget() ui.Widget { return a.root }
 
-// SetActive says whether the tab is showing. Alerts are seen while it is.
+// SetActive says whether the tab is showing. Alerts are seen while it is, and the
+// window has the focus.
 func (a *Alerts) SetActive(active bool) {
 	a.active = active
 	a.Refresh()
@@ -125,7 +126,7 @@ func (a *Alerts) Show(s store.AlertState) {
 		text = "Sending..."
 	}
 	a.notification.SetText(text)
-	if changed || s.Unseen > 0 {
+	if changed || s.Unseen > 0 && a.app.WindowFocused() {
 		a.Refresh()
 	}
 }
@@ -140,7 +141,7 @@ func (a *Alerts) Refresh() {
 // save makes a change in the background, and then shows what there is.
 func (a *Alerts) save(fn func(context.Context) error) {
 	a.loads++
-	load := a.loads
+	load, seen := a.loads, a.app.WindowFocused()
 	var devices []store.Device
 	var rules []alert.Rule
 	var alerts []store.Alert
@@ -155,7 +156,7 @@ func (a *Alerts) save(fn func(context.Context) error) {
 		if rules, readErr = a.source.Rules(ctx); readErr != nil {
 			return
 		}
-		if alerts, readErr = a.source.Alerts(ctx); readErr == nil && len(alerts) > 0 {
+		if alerts, readErr = a.source.Alerts(ctx); readErr == nil && len(alerts) > 0 && seen {
 			readErr = a.source.SeeAlerts(ctx, alerts[0].ID)
 		}
 	}, func() {

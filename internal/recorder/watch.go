@@ -27,9 +27,11 @@ type Snapshot struct {
 	Plugs   []monitor.Status
 	Message string    // a problem to show, if any
 	Newest  time.Time // the latest minute of history
-	Backup  store.Backup
-	Alerts  store.AlertState
-	Icon    store.Icon
+
+	Read   bool // whether the rest could be read
+	Backup store.Backup
+	Alerts store.AlertState
+	Icon   store.Icon
 }
 
 // Watcher follows the recorder from the app, and starts it when it is not
@@ -78,7 +80,7 @@ func (w *Watcher) Run(ctx context.Context, show func(Snapshot)) {
 			if time.Since(lastStart) >= startWait {
 				lastStart = time.Now()
 				w.starts.Add(1)
-				err = w.start()
+				err = w.Start()
 			}
 			s.Message = "Starting the recorder..."
 			if err != nil {
@@ -110,7 +112,10 @@ func (w *Watcher) snapshot(ctx context.Context) (s Snapshot, running bool, err e
 	for _, l := range live {
 		status := statusOf(l)
 		if !running {
-			status.Err = ErrNotRunning
+			read := status.Time
+			status.Time, status.Err = time.Now(), ErrNotRunning
+			status = status.Outdated(read)
+			status.Time = read
 		}
 		s.Plugs = append(s.Plugs, status)
 	}
@@ -123,14 +128,18 @@ func (w *Watcher) snapshot(ctx context.Context) (s Snapshot, running bool, err e
 	if s.Icon, err = w.db.Icon(ctx); err != nil {
 		return s, running, err
 	}
-	s.Backup, err = w.db.Backup(ctx)
+	if s.Backup, err = w.db.Backup(ctx); err != nil {
+		return s, running, err
+	}
+	s.Read = true
 	if s.Message == "" {
 		s.Message = backupMessage(s.Backup, time.Now())
 	}
-	return s, running, err
+	return s, running, nil
 }
 
-func (w *Watcher) start() error {
+// Start starts the recorder. It ends by itself if there already is one.
+func (w *Watcher) Start() error {
 	cmd := w.command()
 	detach(cmd)
 	if err := cmd.Start(); err != nil {

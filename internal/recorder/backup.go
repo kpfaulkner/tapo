@@ -12,6 +12,7 @@ import (
 const (
 	backupInterval = 24 * time.Hour
 	backupRetry    = time.Hour          // after a failure
+	backupSave     = time.Minute        // between attempts to save how one went
 	backupOverdue  = 7 * 24 * time.Hour // when to warn about it outside the Data tab
 )
 
@@ -21,11 +22,27 @@ type backups struct {
 	running sync.WaitGroup
 	busy    atomic.Bool
 	tried   time.Time // when the last one was started
+
+	// How the last one went, if that could not be saved yet. It is not for use
+	// while busy.
+	unsaved func(context.Context) error
+	saving  time.Time // the last attempt
 }
 
 func (b *backups) check(ctx context.Context, now time.Time) {
 	if b.Backup == nil || b.busy.Load() {
 		return
+	}
+	// Until it is saved, the database says that a backup is still due.
+	if b.unsaved != nil {
+		if now.Sub(b.saving).Abs() < backupSave {
+			return
+		}
+		b.saving = now
+		if b.write(b.unsaved) != nil {
+			return
+		}
+		b.unsaved = nil
 	}
 	state, err := b.DB.Backup(ctx)
 	if err != nil {
@@ -34,14 +51,14 @@ func (b *backups) check(ctx context.Context, now time.Time) {
 		}
 		return
 	}
-	if !state.Requested && !b.due(ctx, state, now) {
+	if state.Requests == 0 && !b.due(ctx, state, now) {
 		return
 	}
 	b.tried = now
 	b.busy.Store(true)
 	b.running.Go(func() {
 		defer b.busy.Store(false)
-		b.make(ctx, state.Folder, now)
+		b.make(ctx, state, now)
 	})
 }
 
@@ -57,8 +74,8 @@ func (b *backups) due(ctx context.Context, s store.Backup, now time.Time) bool {
 	return err == nil && !newest.IsZero() // there is something to back up
 }
 
-func (b *backups) make(ctx context.Context, folder string, now time.Time) {
-	warning, err := b.Backup(ctx, folder)
+func (b *backups) make(ctx context.Context, s store.Backup, now time.Time) {
+	warning, err := b.Backup(ctx, s.Folder)
 	if ctx.Err() != nil {
 		return // stopping. It is made the next time.
 	}
@@ -67,13 +84,15 @@ func (b *backups) make(ctx context.Context, folder string, now time.Time) {
 	} else {
 		b.Log.Print("backup made. ", warning)
 	}
-	if err := b.write(func(ctx context.Context) error {
+	save := func(ctx context.Context) error {
 		if err != nil {
-			return b.DB.BackupFailed(ctx, now, err.Error())
+			return b.DB.BackupFailed(ctx, now, s.Requests, err.Error())
 		}
-		return b.DB.BackupMade(ctx, now, warning)
-	}); err != nil {
+		return b.DB.BackupMade(ctx, now, s.Requests, warning)
+	}
+	if err := b.write(save); err != nil {
 		b.Log.Print("save backup state: ", err)
+		b.unsaved, b.saving = save, time.Now()
 	}
 }
 

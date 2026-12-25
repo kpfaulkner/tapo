@@ -38,6 +38,7 @@ type application struct {
 	unwatch   func()         // stops watcher.Run, or nil if it is not running
 	watched   chan struct{}  // closed when watcher.Run has returned
 	restoring sync.WaitGroup
+	stopped   bool // the recorder, for a restore
 }
 
 func runApp(ctx context.Context, s settings) error {
@@ -129,7 +130,10 @@ func (a *application) finish() error {
 		if !a.keeps() {
 			err = a.watcher.Stop()
 		}
+	} else if a.stopped && a.keeps() {
+		err = a.watcher.Start() // the window was closed before that happened
 	}
+	a.stopped = false
 	return errors.Join(err, a.db.Close())
 }
 
@@ -138,6 +142,7 @@ func (a *application) follow(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	watched, watcher := make(chan struct{}), a.watcher
 	a.unwatch, a.watched = cancel, watched
+	a.stopped = false
 	go func() {
 		defer close(watched)
 		watcher.Run(ctx, func(s recorder.Snapshot) {
@@ -175,7 +180,7 @@ func (a *application) showWindow(ctx context.Context) {
 			}
 			if autostart.Supported && canKeep {
 				o.SetKeep = a.setKeep
-				a.followMove()
+				a.followMove(a.db.Upgraded())
 			}
 		}
 		a.window = tapoui.NewWindow(a.app, o)

@@ -48,17 +48,17 @@ func TestDataTab(t *testing.T) {
 		}
 		return b
 	}
-	show := func() { w.Show(recorder.Snapshot{Backup: state()}) }
+	show := func() { w.Show(recorder.Snapshot{Read: true, Backup: state()}) }
 	click(t, h, "Data")
 	wantTexts(t, h, "No backup yet.", folder, "Back up every day")
 
 	click(t, h, "Back up now")
 	wantTexts(t, h, "Backing up...")
-	if !state().Requested {
+	if state().Requests == 0 {
 		t.Error("no backup was asked for")
 	}
 	at := time.Date(2026, 12, 25, 9, 30, 0, 0, time.Local)
-	if err := db.BackupMade(t.Context(), at, ""); err != nil {
+	if err := db.BackupMade(t.Context(), at, state().Requests, ""); err != nil {
 		t.Fatal(err)
 	}
 	show()
@@ -75,7 +75,7 @@ func TestDataTab(t *testing.T) {
 	if !state().Enabled {
 		t.Error("still off")
 	}
-	if err := db.BackupFailed(t.Context(), at, "the disk is full"); err != nil {
+	if err := db.BackupFailed(t.Context(), at, 0, "the disk is full"); err != nil {
 		t.Fatal(err)
 	}
 	show()
@@ -205,10 +205,10 @@ func TestChooseBackupFolder(t *testing.T) {
 		click(t, h, "Select")
 		h.Step()
 		wantTexts(t, h, c.choose, "Backing up...") // which shows whether it works
-		if b, err := db.Backup(t.Context()); err != nil || b.Folder != c.want || !b.Requested || !b.Enabled {
+		if b, err := db.Backup(t.Context()); err != nil || b.Folder != c.want || b.Requests != 1 || !b.Enabled {
 			t.Errorf("chose %q: %+v, error %v", c.choose, b, err)
 		}
-		if err := db.BackupMade(t.Context(), time.Now(), ""); err != nil {
+		if err := db.BackupMade(t.Context(), time.Now(), 1, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

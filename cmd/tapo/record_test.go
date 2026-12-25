@@ -14,6 +14,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/kpfaulkner/tapo/internal/monitor"
 	"github.com/kpfaulkner/tapo/internal/plug"
 	"github.com/kpfaulkner/tapo/internal/recorder"
 	"github.com/kpfaulkner/tapo/internal/store"
@@ -135,4 +136,12 @@ func TestOpener(t *testing.T) {
 	startErr = errors.New("no such file")
 	open(2)
 	open(3) // so a failure can be tried again
+}
+
+func TestFixedTargets(t *testing.T) {
+	live := []store.Live{{Address: "192.0.2.2", Device: store.Device{MAC: "f", Name: "Freezer"}}}
+	got := fixedTargets([]string{"192.0.2.2", "192.0.2.1", "192.0.2.2"}, live, func(string) monitor.Device { return nil })
+	if len(got) != 2 || got[0].Addr != "192.0.2.1" || got[0].Info.MAC != "" || got[1].Info.MAC != "f" || got[1].Info.Name != "Freezer" {
+		t.Errorf("got %+v", got)
+	}
 }

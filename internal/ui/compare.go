@@ -106,7 +106,7 @@ func (g *Graphs) drawCompared(l line, lineShows, barShows int) {
 	}
 	b := earlier[0]
 	g.points, g.bars = l.Power, l.Energy
-	if now, was := g.sum(g.data), g.sum(g.before); g.problem.Text() == "" && now.used && was.used && !(now.complete && was.complete) {
+	if now, was := g.sum(g.data, g.before), g.sum(g.before, g.data); g.problem.Text() == "" && now.used && was.used && !(now.complete && was.complete) {
 		g.problem.SetText("Some use wasn't recorded, so the change in total has no percentage.")
 	}
 

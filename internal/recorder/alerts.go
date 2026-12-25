@@ -97,12 +97,16 @@ func (a *alerts) checkPower(ctx context.Context, now time.Time, rules []alert.Ru
 		c := a.checkers[rule.ID]
 		if c == nil {
 			// The history has everything up to now, also what is in minutes.
-			var err error
-			if c, err = a.resume(ctx, now, rule); err != nil {
+			e, pending, err := alert.Event{}, false, error(nil)
+			if c, e, pending, err = a.resume(ctx, now, rule); err != nil {
 				errs = append(errs, err)
 				continue
 			}
+			// Kept even if the alert can't be saved, or it would be shown every time.
 			a.checkers[rule.ID] = c
+			if pending {
+				errs = append(errs, a.raise(ctx, rule, rule.MAC, e.At, rule.Text(e)))
+			}
 		}
 		for _, m := range minutes {
 			if m.mac != rule.MAC {
@@ -121,24 +125,23 @@ func (a *alerts) checkPower(ctx context.Context, now time.Time, rules []alert.Ru
 	return errors.Join(errs...)
 }
 
-// resume returns a checker for a rule that is new, or was used before a restart.
-func (a *alerts) resume(ctx context.Context, now time.Time, rule alert.Rule) (*alert.Checker, error) {
+// resume returns a checker for a rule that is new, or was used before a restart,
+// and the event that is still to be alerted, if any.
+func (a *alerts) resume(ctx context.Context, now time.Time, rule alert.Rule) (c *alert.Checker, e alert.Event, pending bool, err error) {
 	history, err := a.DB.Minutes(ctx, rule.MAC, now.Add(-rule.History()), now.Add(time.Minute))
 	if err != nil {
-		return nil, err
+		return nil, e, false, err
 	}
 	last, err := a.DB.LastAlert(ctx, rule.ID, rule.MAC)
 	if err != nil {
-		return nil, err
+		return nil, e, false, err
 	}
-	c := &alert.Checker{Rule: rule}
+	c = &alert.Checker{Rule: rule}
 	for _, m := range history {
 		c.Add(readingOf(m))
 	}
-	if e, ok := c.Pending(last, now); ok {
-		err = a.raise(ctx, rule, rule.MAC, e.At, rule.Text(e))
-	}
-	return c, err
+	e, pending = c.Pending(last, now)
+	return c, e, pending, nil
 }
 
 func (a *alerts) checkReach(ctx context.Context, now time.Time, rules []alert.Rule) error {

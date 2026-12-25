@@ -155,7 +155,8 @@ type Minute struct {
 
 // Store is an open database. It is safe for concurrent use.
 type Store struct {
-	db *sql.DB
+	db       *sql.DB
+	upgraded bool
 }
 
 // DefaultPath returns where the database is kept unless the user says otherwise.
@@ -180,11 +181,12 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := migrate(db); err != nil {
+	upgraded, err := migrate(db)
+	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, upgraded: upgraded}, nil
 }
 
 // dsn turns an absolute path into a URI, so that characters such as ? and # in
@@ -211,28 +213,32 @@ func errNewer(version int) error {
 	return fmt.Errorf("it was made by a newer version of the app (database version %d, want %d)", version, len(migrations))
 }
 
-func migrate(db *sql.DB) error {
+// Upgraded reports whether opening the database made it unusable for the version of
+// the app that used it before.
+func (s *Store) Upgraded() bool { return s.upgraded }
+
+func migrate(db *sql.DB) (upgraded bool, err error) {
 	tx, err := db.Begin()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	var version int
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return err
+		return false, err
 	}
 	if version > len(migrations) {
-		return errNewer(version)
+		return false, errNewer(version)
 	}
 	for _, m := range migrations[version:] {
 		if _, err := tx.Exec(m); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations))); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	return version > 0 && version < len(migrations), tx.Commit()
 }
 
 // Close closes the database.

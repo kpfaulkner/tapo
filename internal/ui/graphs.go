@@ -305,7 +305,11 @@ func (g *Graphs) updateFigures() {
 // sumFigures shows figures for the times in the graphs. The average only counts
 // the time with readings.
 func (g *Graphs) sumFigures() {
-	now := g.sum(g.data)
+	var other graph.Data
+	if g.compares() {
+		other = g.before
+	}
+	now := g.sum(g.data, other)
 	power, energy, cost := noValue, noValue, noValue
 	if now.powered {
 		power = formatWatts(now.watts)
@@ -315,7 +319,7 @@ func (g *Graphs) sumFigures() {
 	}
 	powerName, energyName, costName := "Average power", "Energy used", "Cost"
 	if g.compares() {
-		was := g.sum(g.before)
+		was := g.sum(g.before, g.data)
 		sure := now.complete && was.complete
 		if now.powered && was.powered {
 			powerName += ", " + formatChange(now.watts, was.watts, sure, formatWatts)
@@ -340,7 +344,9 @@ type sums struct {
 	powered, used, complete bool // whether there are readings, and for nearly all of it
 }
 
-func (g *Graphs) sum(d graph.Data) sums {
+// sum adds up what was used in d. A plug with nothing recorded there and in other,
+// which d is compared with, is not taken for a gap.
+func (g *Graphs) sum(d, other graph.Data) sums {
 	s := sums{complete: true}
 	for _, p := range d.Plugs {
 		if g.single() && p.Device.MAC != g.choice {
@@ -355,7 +361,11 @@ func (g *Graphs) sum(d graph.Data) sums {
 		s.used = s.used || n > 0
 		sum, _ = sumPoints(p.Cost)
 		s.dollars += sum
-		s.complete = s.complete && p.Complete
+		if p.Known > 0 || slices.ContainsFunc(other.Plugs, func(o graph.Series) bool {
+			return o.Device.MAC == p.Device.MAC && o.Known > 0
+		}) {
+			s.complete = s.complete && p.Complete
+		}
 	}
 	return s
 }

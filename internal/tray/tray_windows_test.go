@@ -53,3 +53,23 @@ func TestMenuText(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// Windows sends messages about changed settings to every program and can deliver
+// them while the thread of the icon waits for Explorer, holding t.mu.
+func TestSettingsChangeDoesNotWait(t *testing.T) {
+	restarted, _ := windows.UTF16PtrFromString("TaskbarCreated")
+	created, _, _ := procRegisterWindowMessage.Call(uintptr(unsafe.Pointer(restarted)))
+	for _, msg := range []uintptr{wmSettingChange, wmDisplayChange, created} {
+		// A new one each time, as what a message leaves for later does wait.
+		icon := New("tapo test", false, Actions{Open: func() {}, Problem: func(err error) { t.Error(err) }})
+		var result uintptr
+		icon.mu.Lock()
+		ok, _, _ := user32.NewProc("SendMessageTimeoutW").Call(uintptr(icon.hwnd), msg, 0, 0, 0, 2000,
+			uintptr(unsafe.Pointer(&result)))
+		icon.mu.Unlock()
+		if ok == 0 {
+			t.Errorf("message %#x waits for the lock", msg)
+		}
+		icon.Close()
+	}
+}

@@ -72,10 +72,10 @@ func TestBackUpAndRestore(t *testing.T) {
 	if warning, err := Make(t.Context(), s, path, "", now); err != nil || warning != "" {
 		t.Fatalf("warning %q, error %v", warning, err)
 	}
-	if got := list(t, DefaultFolder(path)); !slices.Equal(got, []string{"tapo-2026-12-25-0930.db.gz"}) {
+	if got := list(t, DefaultFolder(path)); !slices.Equal(got, []string{ownerOf(path).name(now)}) {
 		t.Errorf("folder has %q", got)
 	}
-	from := filepath.Join(DefaultFolder(path), "tapo-2026-12-25-0930.db.gz")
+	from := filepath.Join(DefaultFolder(path), ownerOf(path).name(now))
 
 	// On another computer, with 5 readings of its own.
 	other := filepath.Join(t.TempDir(), "new", "tapo.db")
@@ -199,10 +199,11 @@ func TestReplaceFailsCleanly(t *testing.T) {
 
 func TestKeepsAllIfReadingsAreMissing(t *testing.T) {
 	folder := t.TempDir()
-	s := open(t, filepath.Join(t.TempDir(), "tapo.db"))
+	path := filepath.Join(t.TempDir(), "tapo.db")
+	s := open(t, path)
 	fill(t, s, 10)
 	for i := range 12 {
-		if warning, err := Make(t.Context(), s, filepath.Join(t.TempDir(), "x.db"), folder, now.AddDate(0, 0, i-30)); err != nil || warning != "" {
+		if warning, err := Make(t.Context(), s, path, folder, now.AddDate(0, 0, i-30)); err != nil || warning != "" {
 			t.Fatalf("warning %q, error %v", warning, err)
 		}
 	}
@@ -210,7 +211,7 @@ func TestKeepsAllIfReadingsAreMissing(t *testing.T) {
 	small := open(t, filepath.Join(t.TempDir(), "tapo.db"))
 	fill(t, small, 3)
 	for i := range 9 { // also when a smaller one is already there
-		warning, err := Make(t.Context(), small, filepath.Join(t.TempDir(), "x.db"), folder, now.AddDate(0, 0, i))
+		warning, err := Make(t.Context(), small, path, folder, now.AddDate(0, 0, i))
 		if err != nil || warning == "" {
 			t.Errorf("warning %q, error %v", warning, err)
 		}
@@ -220,13 +221,53 @@ func TestKeepsAllIfReadingsAreMissing(t *testing.T) {
 	}
 }
 
+// Databases that share a folder leave each other's backups alone, also with
+// fewer readings.
+func TestSharedFolder(t *testing.T) {
+	folder, dir := t.TempDir(), t.TempDir()
+	big, small := filepath.Join(dir, "home.db"), filepath.Join(dir, "shed.db")
+	a, b := open(t, big), open(t, small)
+	fill(t, a, 10)
+	fill(t, b, 3)
+	for i := range 12 {
+		for path, s := range map[string]*store.Store{big: a, small: b} {
+			if warning, err := Make(t.Context(), s, path, folder, now.AddDate(0, 0, i-20)); err != nil || warning != "" {
+				t.Fatalf("warning %q, error %v", warning, err)
+			}
+		}
+	}
+	count := map[int64]int{}
+	for _, name := range list(t, folder) {
+		count[countIn(filepath.Join(folder, name))]++
+	}
+	if count[10] < keepDays || count[10] != count[3] {
+		t.Errorf("backups by number of readings: %v", count)
+	}
+}
+
+// Backups from before the names said whose they are still count.
+func TestEarlierNames(t *testing.T) {
+	folder, path := t.TempDir(), filepath.Join(t.TempDir(), "tapo.db")
+	for d := range 20 {
+		write(t, filepath.Join(folder, "tapo-"+now.AddDate(0, 0, d-20).Format(timeLayout)+nameEnd), "x")
+	}
+	s := open(t, path)
+	fill(t, s, 1)
+	if _, err := Make(t.Context(), s, path, folder, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(t, folder); len(got) != keepDays+1 { // and the first of December
+		t.Errorf("left %q", got)
+	}
+}
+
 func TestUnneeded(t *testing.T) {
 	var names []string
 	for d := time.Date(2026, 9, 10, 9, 0, 0, 0, time.UTC); !d.After(now); d = d.AddDate(0, 0, 1) {
-		names = append(names, d.Format(nameLayout))
+		names = append(names, "tapo-"+d.Format(timeLayout)+nameEnd)
 	}
 	names = append(names, "tapo-2026-12-25-2100.db.gz") // two on one day
-	delete := unneeded(names)
+	delete := owner("tapo-PC-1a2b").unneeded(names)
 	var kept []string
 	for _, n := range names {
 		if !slices.Contains(delete, n) {
@@ -247,10 +288,11 @@ func TestLeavesOtherFilesAlone(t *testing.T) {
 		write(t, filepath.Join(folder, name), "x")
 	}
 	write(t, filepath.Join(folder, "tapo-2020-01-01-0000.db.gz.tmp"), "unfinished")
-	s := open(t, filepath.Join(t.TempDir(), "tapo.db"))
+	path := filepath.Join(t.TempDir(), "tapo.db")
+	s := open(t, path)
 	fill(t, s, 1)
 	for i := range 12 {
-		if _, err := Make(t.Context(), s, filepath.Join(t.TempDir(), "x.db"), folder, now.AddDate(0, 0, i-20)); err != nil {
+		if _, err := Make(t.Context(), s, path, folder, now.AddDate(0, 0, i-20)); err != nil {
 			t.Fatal(err)
 		}
 	}

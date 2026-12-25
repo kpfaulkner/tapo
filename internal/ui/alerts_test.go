@@ -43,7 +43,7 @@ func TestAlertsTab(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w.Show(recorder.Snapshot{Alerts: s, Backup: store.Backup{Enabled: true}})
+		w.Show(recorder.Snapshot{Read: true, Alerts: s, Backup: store.Backup{Enabled: true}})
 		h.Step()
 	}
 	rules := func() []alert.Rule {

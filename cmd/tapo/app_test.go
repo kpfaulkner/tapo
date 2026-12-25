@@ -1,14 +1,17 @@
 package main
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kpfaulkner/guie/guitest"
 
+	"github.com/kpfaulkner/tapo/internal/autostart"
 	"github.com/kpfaulkner/tapo/internal/backup"
 	"github.com/kpfaulkner/tapo/internal/creds"
 	"github.com/kpfaulkner/tapo/internal/plug"
@@ -231,5 +234,71 @@ func TestRestoreOverDamagedDatabase(t *testing.T) {
 	// Backups go on where this one was.
 	if b, err := a.db.Backup(t.Context()); err != nil || !b.Enabled || b.Folder != filepath.Dir(file) {
 		t.Errorf("backup settings %+v, error %v", b, err)
+	}
+}
+
+// Closing the window during a restore must not end recording that is to go on.
+func TestCloseWhileRestoring(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("changes the programs that run at login")
+	}
+	path := filepath.Join(t.TempDir(), "tapo.db")
+	makeDB(t, path, 3)
+	file := makeBackup(t, 30)
+	a := newTestApp(t, path)
+	a.waitFor("Fridge")
+	a.entry = "tapo-test-restore"
+	t.Cleanup(func() { _ = autostart.Remove(a.entry) })
+	if err := a.setKeep(true); err != nil {
+		t.Fatal(err)
+	}
+	a.restoreFrom(file)
+	if err := a.finish(); err != nil { // without the steps in which the app would go on
+		t.Fatal(err)
+	}
+	if err := autostart.Remove(a.entry); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if live, err := db.Live(t.Context()); err == nil && len(live) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing records")
+		}
+	}
+	if err := recorder.NewWatcher(db, path, nil).Stop(); err != nil {
+		t.Error(err)
+	}
+}
+
+// Opening an old database says so, as other copies of the app can't open it then.
+func TestUpgraded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tapo.db")
+	for i, want := range []bool{false, false, true, false} {
+		if i == 2 {
+			old, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := old.Exec("DROP TABLE icon; ALTER TABLE recorder DROP COLUMN paused; PRAGMA user_version = 7"); err != nil {
+				t.Fatal(err)
+			}
+			_ = old.Close()
+		}
+		db, err := store.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if db.Upgraded() != want {
+			t.Errorf("opened %d times: upgraded %t", i+1, !want)
+		}
+		_ = db.Close()
 	}
 }

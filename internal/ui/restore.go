@@ -22,11 +22,16 @@ type Restorer struct {
 	Prepare func(ctx context.Context, path string) (store.Info, error)
 	Restore func()
 	Discard func()
+
+	busy bool // with a backup that was chosen, as there can only be one
 }
 
 // ask lets the user choose a backup and restores it, if they still want to after
 // seeing what is in it. status is called with what is going on.
 func (r *Restorer) ask(app *ui.App, folder string, status func(string)) {
+	if r.busy {
+		return
+	}
 	if folder == "" {
 		folder = r.Folder
 	}
@@ -37,6 +42,7 @@ func (r *Restorer) ask(app *ui.App, folder string, status func(string)) {
 		if !ok || len(paths) == 0 {
 			return
 		}
+		r.busy = true
 		status("Checking the backup...")
 		var info store.Info
 		var err error
@@ -46,11 +52,13 @@ func (r *Restorer) ask(app *ui.App, folder string, status func(string)) {
 			info, err = r.Prepare(ctx, paths[0])
 		}, func() {
 			if err != nil {
+				r.busy = false
 				status(err.Error())
 				return
 			}
 			status("")
 			app.ShowConfirm("Restore this backup?", describeBackup(info), func(ok bool) {
+				r.busy = false
 				if ok {
 					r.Restore()
 				} else {

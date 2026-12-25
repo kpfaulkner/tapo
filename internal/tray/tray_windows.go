@@ -36,6 +36,7 @@ const (
 	wmUser          = 0x0400
 	wmIcon          = 0x8000 + 1 // our own: something happened to the icon
 	wmUpdate        = 0x8000 + 2 // our own: there may be something new to show
+	wmAddAgain      = 0x8000 + 3 // our own: Explorer has started
 
 	ninSelect           = wmUser + 0
 	ninKeySelect        = wmUser + 1
@@ -387,7 +388,15 @@ func (t *Tray) handle(hwnd windows.HWND, msg uint32, wParam, lParam uintptr) uin
 			t.updateOrReport()
 		}
 		return 0
+	// Windows sends these to all programs, and such messages can arrive while
+	// Shell_NotifyIcon waits for Explorer. t.mu is then held by this same thread, so
+	// they only leave a message for later.
 	case msg == t.created && msg != 0:
+		_, _, _ = procPostMessage.Call(uintptr(hwnd), wmAddAgain, 0, 0)
+		return 0
+	case msg == wmDisplayChange, msg == wmSettingChange, msg == wmDPIChanged:
+		_, _, _ = procPostMessage.Call(uintptr(hwnd), wmUpdate, 0, 0) // the size may be different
+	case msg == wmAddAgain:
 		t.mu.Lock()
 		t.added = false
 		t.mu.Unlock()
@@ -397,8 +406,6 @@ func (t *Tray) handle(hwnd windows.HWND, msg uint32, wParam, lParam uintptr) uin
 		// Explorer may just not be there. Then the icon is added when it is back.
 		_ = t.update()
 		return 0
-	case msg == wmDisplayChange, msg == wmSettingChange, msg == wmDPIChanged:
-		_ = t.update() // the size may be different
 	case msg == wmClose:
 		t.mu.Lock()
 		if t.added {

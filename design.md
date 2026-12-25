@@ -766,7 +766,7 @@ The checkbox works as on Windows. In place of the registry key, it writes a file
 
 - **Only from the app bundle:** the checkbox stays disabled for a bare program, as the permission wouldn't work.
 - **Not while macOS runs it from a temporary place,** as it does with a downloaded app that hasn't been moved yet. The app then says to move it to Applications first.
-- **If the app is moved:** opening it corrects the path in the login entry. This is added for Windows too. It's only done if there is no program left at the old path, so opening a second copy changes nothing.
+- **If the app is moved:** opening it corrects the path in the login entry. This is added for Windows too. If there is still a program at the old path, opening a second copy changes nothing, unless that copy upgraded the database. The old program can't open it any more, so the new one takes over.
 - **macOS shows a notice** that the app added a background item. It can be switched off in System Settings, under Login Items. The app can't see that, so its checkbox stays ticked, but opening the app still starts the recorder.
 - **After a crash** it isn't restarted until the app is opened or the next login, as on Windows.
 
@@ -835,7 +835,7 @@ A fourth tab, **Data**, beside Costs:
 - **Made by the recorder,** as it's the program that is always running. It makes one when the newest is over a day old, including soon after it starts, but not before there are any readings. The app only shows the result, and passes on "Back up now" through the database, as it does for stopping the recorder.
 - **A proper copy:** just copying `tapo.db` isn't safe, as the newest readings are often still in `tapo.db-wal`. SQLite's `VACUUM INTO` makes a complete, single file while recording goes on.
 - **Checked before it counts:** the copy is made beside the database and checked with SQLite's `quick_check`. It's then compressed into the backup folder under a temporary name, read back, and only then given its real name. A folder that syncs only gets the finished file. An unfinished backup can't be mistaken for a good one.
-- **Named by local date and time,** such as `tapo-2026-12-25-0930.db.gz`.
+- **Named by database, computer and local date and time,** such as `tapo-DESKTOP-1a2b-2026-12-25-0930.db.gz`. The four characters stand for the computer and the place of the database. So several databases or computers can share a folder, and only delete their own backups. Up to v0.1.0 the names were like `tapo-2026-12-25-0930.db.gz`. Those are still cleaned up.
 - **Contents:** all readings and prices. The Tapo login isn't in the database, so it isn't in the backup.
 
 Measured with made-up readings, for five plugs and a full year:
@@ -851,7 +851,7 @@ Measured with made-up readings, for five plugs and a full year:
 The newest backup of each of the last 7 days that have one, and the first of each of the last 3 months. Every backup holds the whole history, so older ones only matter if a problem goes unnoticed. After a year that's up to 10 files and about 0.3 GB.
 
 - Only files with the app's own naming are ever deleted, and only after a new backup has succeeded.
-- **Nothing is deleted if the new backup has fewer readings than any of the others.** Each backup holds its number of readings, so they don't have to be unpacked. History only grows, so that means something is wrong, such as a new empty database using the same folder. The tab says so. It also happens after restoring an old backup, until the history has caught up.
+- **Nothing is deleted if the new backup has fewer readings than any of the others.** Each backup holds its number of readings, so they don't have to be unpacked. History only grows, so that means something is wrong, such as a new empty database in place of the old one. The tab says so. It also happens after restoring an old backup, until the history has caught up.
 - Each computer needs a folder of its own, as the names don't say which one a backup is from.
 
 #### When a backup fails
@@ -1057,16 +1057,16 @@ This uses the same code as the real thing. "Can't be reached" has no such check,
 - **Based on the one-minute averages,** so a short spike or dip within a minute doesn't matter. Alerts can be a minute or so late.
 - **A gap in the readings of over 10 minutes starts the count again,** as nobody knows what happened in between. Shorter gaps are ignored.
 - **After a restart** the recorder reads back enough history to go on where it was, and doesn't repeat alerts that were already given.
-- **A new or changed rule** alerts straight away if its condition is already met.
+- **A new or changed rule** alerts straight away if its condition is already met, however long ago that started.
 - **Finished** needs at least 2 minutes above the limit first, so that pressing a button on the machine isn't a run.
-- **Can't be reached** only counts time that the recorder was running and the PC awake. It also covers plugs that weren't found since the recorder started. If no plug can be reached, there is one alert for all of them, as it's probably the network. If some stay away after the others are back, they are counted again and get their own alert.
+- **Can't be reached** only counts time that the recorder was running and the PC awake. It also covers plugs that weren't found since the recorder started, or that don't answer at an address given on the command line, if the recorder before that knew which plug it was. If no plug can be reached, there is one alert for all of them, as it's probably the network. If some stay away after the others are back, they are counted again and get their own alert.
 
 #### Notifications
 
 They use the same Windows feature as the tray icon, `Shell_NotifyIcon`, called directly, so no package is needed. Windows only shows a notification for a program that has an icon beside the clock, so M13 adds a plain one, with the app's name. A click on either opens the app. M16 makes the icon useful.
 
 - The plug's name is the title, and the text says what happened: "Below 10 W for 3 hours, since 11:20".
-- On Windows 11, they disappear by themselves after a moment, so **missed alerts are kept in the app**. Until they've been seen, the Plugs tab says how many are new.
+- On Windows 11, they disappear by themselves after a moment, so **missed alerts are kept in the app**. Until they've been seen, the Plugs tab says how many are new. They count as seen when the Alerts tab shows while the window has the focus.
 - They follow the Windows notification settings. If those are off, alerts still show in the app, and the Alerts tab says that they are off after an alert or **Send a test**. Windows doesn't say if they are off for this program only, or if Do not disturb is on.
 - Windows holds back notifications in the first hour after a new user's first login. They are then only in the app.
 - On macOS and Linux, alerts only show in the app for now. M17 adds a mark in the Mac's menu bar.

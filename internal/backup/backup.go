@@ -2,8 +2,10 @@
 package backup
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kpfaulkner/tapo/internal/store"
 )
@@ -26,10 +29,52 @@ const (
 )
 
 const (
-	nameLayout   = "tapo-2006-01-02-1504.db.gz"
+	timeLayout   = "2006-01-02-1504"
+	nameEnd      = ".db.gz"
 	countComment = "readings="
 	tempSuffix   = ".tmp"
 )
+
+// owner is the database that backups are of. It is in their names, as several
+// databases, also of other computers, can have the same folder.
+type owner string
+
+// ownerOf returns the owner for the database at path, such as "tapo-DESKTOP-1a2b".
+func ownerOf(path string) owner {
+	if absolute, err := filepath.Abs(path); err == nil {
+		path = absolute
+	}
+	host, _ := os.Hostname()
+	clean := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if r < 0x80 && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+				return r
+			}
+			return '_'
+		}, s)
+	}
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	sum := sha256.Sum256([]byte(strings.ToLower(host + "\n" + path)))
+	return owner(fmt.Sprintf("%s-%s-%x", clean(base), clean(host), sum[:2]))
+}
+
+func (o owner) name(at time.Time) string { return string(o) + "-" + at.Format(timeLayout) + nameEnd }
+
+// madeAt returns when the backup with the given name was made. ok is false if it
+// is not one of this owner. Up to v0.1.0 all were named after tapo only, so those
+// count as belonging to every database with that name.
+func (o owner) madeAt(name string) (at time.Time, ok bool) {
+	stamp, ok := strings.CutPrefix(name, string(o)+"-")
+	if !ok && strings.HasPrefix(string(o), "tapo-") {
+		stamp, ok = strings.CutPrefix(name, "tapo-")
+	}
+	if !ok {
+		return time.Time{}, false
+	}
+	stamp, ok = strings.CutSuffix(stamp, nameEnd)
+	at, err := time.Parse(timeLayout, stamp)
+	return at, ok && err == nil && at.Format(timeLayout) == stamp
+}
 
 // DefaultFolder returns where backups of the database at path go unless the user
 // says otherwise.
@@ -63,8 +108,9 @@ func Make(ctx context.Context, db *store.Store, path, folder string, now time.Ti
 	if err != nil {
 		return "", fmt.Errorf("check the copy: %w", err)
 	}
-	cleanUp(folder)
-	name := now.Format(nameLayout)
+	o := ownerOf(path)
+	o.cleanUp(folder)
+	name := o.name(now)
 	temp := filepath.Join(folder, name+tempSuffix)
 	defer func() { _ = removeIfThere(temp) }()
 	if err := compress(ctx, copied, temp, info.Readings, now); err != nil {
@@ -76,15 +122,15 @@ func Make(ctx context.Context, db *store.Store, path, folder string, now time.Ti
 	if err := os.Rename(temp, filepath.Join(folder, name)); err != nil {
 		return "", err
 	}
-	return prune(folder, name, info.Readings)
+	return o.prune(folder, name, info.Readings)
 }
 
 // cleanUp deletes backups that were not finished.
-func cleanUp(folder string) {
+func (o owner) cleanUp(folder string) {
 	entries, _ := os.ReadDir(folder)
 	for _, e := range entries {
 		if name, ok := strings.CutSuffix(e.Name(), tempSuffix); ok {
-			if _, ok := madeAt(name); ok {
+			if _, ok := o.madeAt(name); ok {
 				_ = os.Remove(filepath.Join(folder, e.Name()))
 			}
 		}
@@ -93,14 +139,14 @@ func cleanUp(folder string) {
 
 // prune deletes old backups, unless one of them has more readings than the new
 // one. History only grows, so that would mean that some was lost.
-func prune(folder, newest string, readings int64) (warning string, err error) {
+func (o owner) prune(folder, newest string, readings int64) (warning string, err error) {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return "", err
 	}
 	var names []string
 	for _, e := range entries {
-		if _, ok := madeAt(e.Name()); ok && e.Type().IsRegular() {
+		if _, ok := o.madeAt(e.Name()); ok && e.Type().IsRegular() {
 			names = append(names, e.Name())
 		}
 	}
@@ -109,7 +155,7 @@ func prune(folder, newest string, readings int64) (warning string, err error) {
 			return "The new backup has fewer readings than " + name + ", so no old backups were deleted.", nil
 		}
 	}
-	for _, name := range unneeded(names) {
+	for _, name := range o.unneeded(names) {
 		if name != newest {
 			err = errors.Join(err, os.Remove(filepath.Join(folder, name)))
 		}
@@ -120,22 +166,19 @@ func prune(folder, newest string, readings int64) (warning string, err error) {
 	return "", nil
 }
 
-// madeAt returns when the backup with the given name was made. ok is false if it
-// is not a name that Make gives.
-func madeAt(name string) (at time.Time, ok bool) {
-	at, err := time.Parse(nameLayout, name)
-	return at, err == nil && at.Format(nameLayout) == name
-}
-
 // unneeded returns which of the backups to delete.
-func unneeded(names []string) []string {
+func (o owner) unneeded(names []string) []string {
 	names = slices.Clone(names)
-	slices.Sort(names) // oldest first, given how they are named
+	slices.SortFunc(names, func(a, b string) int { // oldest first
+		x, _ := o.madeAt(a)
+		y, _ := o.madeAt(b)
+		return cmp.Or(x.Compare(y), cmp.Compare(a, b))
+	})
 	keep := map[string]bool{}
 	days, months := map[string]bool{}, map[string]string{}
 	var order []string // of the months, newest first
 	for _, name := range slices.Backward(names) {
-		at, _ := madeAt(name)
+		at, _ := o.madeAt(name)
 		if day := at.Format(time.DateOnly); !days[day] && len(days) < keepDays {
 			days[day] = true
 			keep[name] = true
