@@ -107,7 +107,7 @@ func TestPowerCosts(t *testing.T) {
 	}
 	h := guitest.New(1000, 700)
 	g := NewGraphs(h.App, db)
-	g.period = graph.LastHour
+	g.view.Range = graph.LastHour
 	h.SetContent(g.Widget())
 	g.SetActive(true)
 	wantTexts(t, h, "Average power (W)", "Energy used (kWh)", "1000")
@@ -168,7 +168,7 @@ func TestMorePlugsThanColours(t *testing.T) {
 		g.data.Plugs = append(g.data.Plugs, graph.Series{Device: store.Device{MAC: fmt.Sprint(i), Name: fmt.Sprint(i)},
 			Power: []graph.Point{{Value: 5, OK: true}}})
 	}
-	lines := g.lines()
+	lines := g.lines(g.data)
 	if last := lines[len(lines)-1]; len(lines) != len(plugColours)+1 || last.key != otherPlugs || last.Power[0].Value != 10 {
 		t.Errorf("%d lines, last %+v", len(lines), last)
 	}
@@ -176,7 +176,7 @@ func TestMorePlugsThanColours(t *testing.T) {
 		t.Errorf("adding up changed a plug's own value to %v", first)
 	}
 	g.choice = "9"
-	if lines := g.lines(); len(lines) != 1 || lines[0].name != "9" {
+	if lines := g.lines(g.data); len(lines) != 1 || lines[0].name != "9" {
 		t.Errorf("a single plug: %+v", lines)
 	}
 }

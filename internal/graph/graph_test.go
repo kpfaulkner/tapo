@@ -36,7 +36,7 @@ func load(t *testing.T, mac string, r Range, now time.Time, readings ...reading)
 			t.Fatal(err)
 		}
 	}
-	d, err := Load(t.Context(), s, r, now)
+	d, err := Load(t.Context(), s, View{Range: r}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,9 +158,8 @@ func TestAveragePrices(t *testing.T) {
 		{LastDay, at(23, 7, 0), map[time.Time]float64{at(23, 6, 55): 0.1, at(23, 7, 0): 0.3}},   // a point that just started
 		{LastHour, at(23, 7, 30), map[time.Time]float64{at(23, 6, 59): 0.1, at(23, 7, 0): 0.3}},
 	} {
-		spec := ranges[tt.r]
-		points := periods(tt.now, spec.step, int(spec.length/spec.step))
-		got := averagePrices(book, tt.r, tt.now)
+		points, _, _ := View{Range: tt.r}.layout(tt.now)
+		got := averagePrices(book, points, ranges[tt.r].step, tt.now)
 		if len(got) != len(points) {
 			t.Fatalf("%d prices for %d points", len(got), len(points))
 		}
@@ -171,7 +170,7 @@ func TestAveragePrices(t *testing.T) {
 			}
 		}
 	}
-	if got := averagePrices(nil, LastDay, at(24, 0, 0)); got != nil {
+	if got := averagePrices(nil, nil, day, at(24, 0, 0)); got != nil {
 		t.Errorf("without prices: %v", got)
 	}
 }
@@ -237,7 +236,7 @@ func TestCosts(t *testing.T) {
 
 	// The line of a point covers 2 hours of the last month. It keeps the total when
 	// nothing was used, and has none before the first readings.
-	month, err := Load(t.Context(), s, LastMonth, at(24, 8, 0))
+	month, err := Load(t.Context(), s, View{Range: LastMonth}, at(24, 8, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +263,7 @@ func TestCosts(t *testing.T) {
 		t.Errorf("both plugs so far: %+v", last)
 	}
 	// It starts from zero at the first point, not at the first bar.
-	partly, err := Load(t.Context(), s, LastWeek, at(28, 15, 10))
+	partly, err := Load(t.Context(), s, View{Range: LastWeek}, at(28, 15, 10))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +278,7 @@ func TestCosts(t *testing.T) {
 	}
 
 	// The bars add up to the same.
-	data, err := Load(t.Context(), s, LastWeek, at(24, 8, 0))
+	data, err := Load(t.Context(), s, View{Range: LastWeek}, at(24, 8, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

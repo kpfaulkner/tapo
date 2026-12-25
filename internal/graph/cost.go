@@ -24,8 +24,8 @@ const (
 // PeriodNames returns the name of each period, indexed by Period.
 func PeriodNames() []string { return []string{"Today", "Yesterday", "This month", "Last month"} }
 
-// span returns when the period starts and ends. The end is not after now.
-func (p Period) span(now time.Time) (from, to time.Time) {
+// Span returns when the period starts and ends. The end is not after now.
+func (p Period) Span(now time.Time) (from, to time.Time) {
 	y, m, d := now.Date()
 	date := func(m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, now.Location()) }
 	switch p {
@@ -43,7 +43,8 @@ func (p Period) span(now time.Time) (from, to time.Time) {
 type PlugCost struct {
 	Device store.Device
 	KWh    float64
-	Cost   float64 // in dollars
+	Cost   float64       // in dollars
+	Known  time.Duration // how much of the period this covers
 }
 
 // Costs is what all plugs used.
@@ -56,10 +57,19 @@ type Costs struct {
 	// Counted is the energy according to the plugs themselves. It is only known
 	// for months, and is more than KWh if some was used while nothing recorded.
 	Counted float64
+
+	From, To time.Time
 }
 
 // LoadCosts works out what each plug used and what that cost.
 func LoadCosts(ctx context.Context, src Source, p Period, now time.Time) (Costs, error) {
+	from, to := p.Span(now)
+	return loadCosts(ctx, src, from, to, p == ThisMonth || p == PreviousMonth)
+}
+
+// loadCosts does that for any times. month says whether they are in one month and
+// start with it.
+func loadCosts(ctx context.Context, src Source, from, to time.Time, month bool) (Costs, error) {
 	devices, err := src.Devices(ctx)
 	if err != nil {
 		return Costs{}, err
@@ -68,20 +78,20 @@ func LoadCosts(ctx context.Context, src Source, p Period, now time.Time) (Costs,
 	if err != nil {
 		return Costs{}, err
 	}
-	c := Costs{Priced: len(book) > 0}
-	from, to := p.span(now)
+	c := Costs{Priced: len(book) > 0, From: from, To: to}
 	for _, d := range devices {
 		plug := PlugCost{Device: d}
-		if err := usage(ctx, src, d.MAC, from, to, book, func(_ time.Time, kWh, cost float64) {
+		plug.Known, err = usage(ctx, src, d.MAC, from, to, book, func(_ time.Time, kWh, cost float64) {
 			plug.KWh += kWh
 			plug.Cost += cost
-		}); err != nil {
+		})
+		if err != nil {
 			return Costs{}, err
 		}
 		c.Plugs = append(c.Plugs, plug)
 		c.KWh += plug.KWh
 		c.Cost += plug.Cost
-		if p == ThisMonth || p == PreviousMonth {
+		if month {
 			wh, err := src.MonthTotal(ctx, d.MAC, from, to)
 			if err != nil {
 				return Costs{}, err

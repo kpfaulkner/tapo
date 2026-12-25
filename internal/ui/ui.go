@@ -5,6 +5,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -31,6 +32,7 @@ type View struct {
 	power  *ui.Label
 	energy *ui.Label
 	online *ui.Label
+	alerts *ui.Label
 	table  *ui.Table
 
 	latest map[string]monitor.Status // by address
@@ -43,6 +45,7 @@ func NewView() *View {
 		power:  ui.NewLabel("", ui.LabelFont(ui.DefaultFont(32))),
 		energy: ui.NewLabel(""),
 		online: ui.NewLabel(""),
+		alerts: ui.NewLabel(""),
 		latest: map[string]monitor.Status{},
 	}
 
@@ -55,6 +58,7 @@ func NewView() *View {
 	summary.SetLayout(ui.HBox(24))
 	summary.Add(v.energy)
 	summary.Add(v.online)
+	summary.Add(v.alerts)
 
 	v.table = ui.NewTable([]ui.Column{
 		{Title: "Name", Weight: 3, MinWidth: 120},
@@ -85,6 +89,9 @@ func (v *View) Widget() ui.Widget { return v.root }
 
 // SetNote replaces the note beside the title.
 func (v *View) SetNote(note string) { v.note.SetText(note) }
+
+// SetAlerts shows how many alerts are new.
+func (v *View) SetAlerts(unseen int) { v.alerts.SetText(formatUnseen(unseen)) }
 
 // Show shows the latest status of every plug. Plugs that are no longer among
 // them lose their row.
@@ -174,15 +181,15 @@ func formatWatts(w float64) string { return fmt.Sprintf("%.1f W", w) }
 
 func formatEnergy(wh int) string { return fmt.Sprintf("%.2f kWh", float64(wh)/1000) }
 
-// lessNumber compares cells such as "12.5 W" and "$0.35" by value. Cells without a number
-// sort first.
+// lessNumber compares cells such as "12.5 W" and "-$0.35 (-4 %)" by value. Cells
+// without a number sort first.
 func lessNumber(a, b string) bool { return leadingNumber(a) < leadingNumber(b) }
 
 func leadingNumber(s string) float64 {
-	number, _, _ := strings.Cut(strings.TrimPrefix(s, "$"), " ")
+	number, _, _ := strings.Cut(strings.Replace(s, "$", "", 1), " ")
 	f, err := strconv.ParseFloat(number, 64)
 	if err != nil {
-		return -1
+		return math.Inf(-1)
 	}
 	return f
 }

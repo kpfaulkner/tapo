@@ -6,16 +6,29 @@ import (
 
 	"github.com/kpfaulkner/guie/ui"
 
-	"github.com/kpfaulkner/tapo/internal/graph"
+	"github.com/kpfaulkner/tapo/internal/alert"
+	"github.com/kpfaulkner/tapo/internal/export"
 	"github.com/kpfaulkner/tapo/internal/price"
 	"github.com/kpfaulkner/tapo/internal/recorder"
+	"github.com/kpfaulkner/tapo/internal/store"
 )
 
 // Source is the database as the window uses it. *store.Store is one.
 type Source interface {
-	graph.Source
+	export.Source
 	SavePrices(ctx context.Context, l price.List, replaces string) error
 	DeletePrices(ctx context.Context, startsOn string) error
+	SaveCycle(ctx context.Context, c price.Cycle) error
+	Backup(ctx context.Context) (store.Backup, error)
+	SetBackup(ctx context.Context, enabled bool, folder string) error
+	RequestBackup(ctx context.Context) error
+	Rules(ctx context.Context) ([]alert.Rule, error)
+	SaveRule(ctx context.Context, r alert.Rule) error
+	EnableRule(ctx context.Context, id int64, on bool) error
+	DeleteRule(ctx context.Context, id int64) error
+	Alerts(ctx context.Context) ([]store.Alert, error)
+	SeeAlerts(ctx context.Context, newest int64) error
+	RequestTestAlert(ctx context.Context) error
 }
 
 // Options are what the window needs from the program.
@@ -29,15 +42,19 @@ type Options struct {
 	SetKeep func(bool) error
 	// Login is called to change the Tapo login. It is nil if none is needed.
 	Login func()
+	// Restorer restores backups. It is nil if there are none.
+	Restorer *Restorer
 }
 
-// Window is the main window: the plugs and graphs tabs. Like all widgets, it
+// Window is the main window, with a tab for each part. Like all widgets, it
 // must only be used from the UI goroutine.
 type Window struct {
 	tabs    *ui.TabContainer
 	view    *View
 	graphs  *Graphs
 	costs   *Costs
+	alerts  *Alerts
+	data    *Data
 	note    string
 	problem string // from the checkbox
 	newest  time.Time
@@ -53,6 +70,14 @@ func NewWindow(app *ui.App, o Options) *Window {
 			w.costs.Refresh()
 		})
 	})
+
+	w.alerts = NewAlerts(app, o.Source, func(r alert.Rule, devices []store.Device) {
+		showRule(app, o.Source, r, devices, func() {
+			app.SetContent(w.Widget())
+			w.alerts.Refresh()
+		})
+	})
+	w.data = NewData(app, o.Source, o.Restorer)
 
 	keep := ui.NewCheckbox("Keep recording when this window is closed", ui.Checked(o.Keep))
 	keep.SetEnabled(o.SetKeep != nil)
@@ -81,9 +106,12 @@ func NewWindow(app *ui.App, o Options) *Window {
 	w.tabs.AddTab("Plugs", w.view.Widget())
 	w.tabs.AddTab("Graphs", w.graphs.Widget())
 	w.tabs.AddTab("Costs", w.costs.Widget())
+	w.tabs.AddTab("Alerts", w.alerts.Widget())
+	w.tabs.AddTab("Data", w.data.Widget())
 	w.tabs.OnChange(func(i int) {
 		w.graphs.SetActive(i == 1)
 		w.costs.SetActive(i == 2)
+		w.alerts.SetActive(i == 3)
 	})
 	return w
 }
@@ -103,6 +131,11 @@ func (w *Window) Show(s recorder.Snapshot) {
 	w.view.SetNote(note)
 	w.view.Show(s.Plugs)
 	w.graphs.Show(s.Plugs)
+	if s.Backup != (store.Backup{}) { // the database could be read
+		w.data.Show(s.Backup)
+		w.view.SetAlerts(s.Alerts.Unseen)
+		w.alerts.Show(s.Alerts)
+	}
 	if !s.Newest.Equal(w.newest) {
 		w.newest = s.Newest
 		w.graphs.Refresh()

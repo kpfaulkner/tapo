@@ -27,6 +27,8 @@ type Snapshot struct {
 	Plugs   []monitor.Status
 	Message string    // a problem to show, if any
 	Newest  time.Time // the latest minute of history
+	Backup  store.Backup
+	Alerts  store.AlertState
 }
 
 // Watcher follows the recorder from the app, and starts it when it is not
@@ -101,7 +103,16 @@ func (w *Watcher) snapshot(ctx context.Context) (s Snapshot, running bool, err e
 		}
 		s.Plugs = append(s.Plugs, status)
 	}
-	s.Newest, err = w.db.Newest(ctx)
+	if s.Newest, err = w.db.Newest(ctx); err != nil {
+		return s, running, err
+	}
+	if s.Alerts, err = w.db.AlertState(ctx); err != nil {
+		return s, running, err
+	}
+	s.Backup, err = w.db.Backup(ctx)
+	if s.Message == "" {
+		s.Message = backupMessage(s.Backup, time.Now())
+	}
 	return s, running, err
 }
 

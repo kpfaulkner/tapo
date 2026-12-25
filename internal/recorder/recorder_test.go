@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kpfaulkner/tapo/internal/history"
 	"github.com/kpfaulkner/tapo/internal/monitor"
 	"github.com/kpfaulkner/tapo/internal/plug"
 	"github.com/kpfaulkner/tapo/internal/store"
@@ -103,10 +102,9 @@ func TestRecordsUntilAskedToStop(t *testing.T) {
 func TestFollowsPlugsToNewAddresses(t *testing.T) {
 	db, _ := openDB(t)
 	at := map[string]string{} // MAC by address
-	r := &recorder{polls: map[string]*polling{}, Config: Config{DB: db, Interval: time.Hour,
-		Log: log.New(io.Discard, "", 0), Connect: func(addr string) monitor.Device { return fakePlug{mac: at[addr]} }}}
+	r := newRecorder(Config{DB: db, Interval: time.Hour,
+		Log: log.New(io.Discard, "", 0), Connect: func(addr string) monitor.Device { return fakePlug{mac: at[addr]} }})
 	ctx, cancel := context.WithCancel(context.Background())
-	r.history = history.NewRecorder(db)
 	defer func() {
 		cancel()
 		for _, p := range r.polls {

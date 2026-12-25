@@ -83,11 +83,25 @@ func (s *settings) open() (*store.Store, error) {
 
 // recordCommand returns the command that starts the recorder.
 func (s *settings) recordCommand(program string) []string {
-	args := []string{program, "-record", "-db", s.db, "-interval", s.interval.String()}
+	return append([]string{program, "-record"}, s.args()...)
+}
+
+// args returns the arguments that give another process these settings.
+func (s *settings) args() []string {
+	args := []string{"-db", s.db, "-interval", s.interval.String()}
 	if s.simulate {
 		args = append(args, "-sim")
 	}
 	return append(args, s.hosts...)
+}
+
+// title is that of the window. Clicking the icon beside the clock finds the window
+// by it, so simulated plugs have another one.
+func (s *settings) title() string {
+	if s.simulate {
+		return "Tapo energy monitor (simulated)"
+	}
+	return "Tapo energy monitor"
 }
 
 func stopRecorder(s settings) error {

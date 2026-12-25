@@ -47,6 +47,7 @@ type Season struct {
 type List struct {
 	StartsOn string // as DateLayout, in local time
 	Seasons  []Season
+	Supply   Micro // charged for every day, whatever is used
 }
 
 // Book is every list, oldest first.
@@ -67,6 +68,9 @@ func (e *SeasonError) Unwrap() error { return e.Err }
 func (l *List) Check() error {
 	if d, err := time.Parse(DateLayout, l.StartsOn); err != nil || d.Format(DateLayout) != l.StartsOn {
 		return errors.New("choose the date the prices start from")
+	}
+	if l.Supply < 0 {
+		return errors.New("the supply charge cannot be negative")
 	}
 	if len(l.Seasons) == 0 {
 		return errors.New("enter at least one price")
@@ -129,12 +133,8 @@ func (l List) SeasonAt(t time.Time) int {
 	return in
 }
 
-// At returns the price per kWh at t, by the date and time of t's time zone. ok is
-// false if there are no prices. The first list also covers the time before it.
-func (b Book) At(t time.Time) (m Micro, ok bool) {
-	if len(b) == 0 {
-		return 0, false
-	}
+// listOn returns the list for the day that t is in. There must be one.
+func (b Book) listOn(t time.Time) List {
 	list := b[0]
 	if len(b) > 1 {
 		date := t.Format(DateLayout)
@@ -144,6 +144,16 @@ func (b Book) At(t time.Time) (m Micro, ok bool) {
 			}
 		}
 	}
+	return list
+}
+
+// At returns the price per kWh at t, by the date and time of t's time zone. ok is
+// false if there are no prices. The first list also covers the time before it.
+func (b Book) At(t time.Time) (m Micro, ok bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	list := b.listOn(t)
 	if len(list.Seasons) == 0 {
 		return 0, false
 	}

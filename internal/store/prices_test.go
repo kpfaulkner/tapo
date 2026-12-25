@@ -93,3 +93,38 @@ func TestPrices(t *testing.T) {
 		t.Errorf("%d prices left, want 1; error %v", left, err)
 	}
 }
+
+func TestSupplyChargeAndCycle(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "tapo.db")
+	s := open(t, path)
+	if c, err := s.Cycle(ctx); err != nil || c != (price.Cycle{}) {
+		t.Errorf("at first: %v, error %v", c, err)
+	}
+	l := allYear("2026-12-24", price.Table{{Start: 0, Price: 10}}, nil)
+	l.Supply = 1_100_000
+	c := price.Cycle{StartsOn: "2026-11-15", Months: 3}
+	if err := s.SavePrices(ctx, l, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCycle(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCycle(ctx, price.Cycle{Months: 2}); err == nil {
+		t.Error("a cycle without a day is accepted")
+	}
+	bad := l
+	bad.Supply = -1
+	if err := s.SavePrices(ctx, bad, l.StartsOn); err == nil {
+		t.Error("a negative charge is accepted")
+	}
+	_ = s.Close()
+	s = open(t, path)
+	got, err := s.Prices(ctx)
+	if err != nil || !reflect.DeepEqual(got, price.Book{l}) {
+		t.Errorf("got %+v, error %v", got, err)
+	}
+	if got, err := s.Cycle(ctx); err != nil || got != c {
+		t.Errorf("got %v, error %v", got, err)
+	}
+}

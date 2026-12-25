@@ -192,3 +192,33 @@ func TestScale(t *testing.T) {
 		}
 	}
 }
+
+func TestCompared(t *testing.T) {
+	for _, c := range []*Chart{NewBars(), NewLine()} {
+		h := show(c, values(10, 20, -1))
+		grey := color.RGBA{R: 9, G: 9, B: 9, A: 255}
+		slots := []Slot{{Name: "now 0"}, {Name: "now 1"}, {Name: "now 2"}}
+		c.ShowCompared(slots, Series{Name: "now", Values: values(10, 20, -1), Colour: colours[0]},
+			Comparison{Series: Series{Name: "before", Values: values(20, 10, 5), Colour: grey},
+				Slots: []string{"then 0", "then 1", "then 2"}, Changes: []string{"less", "more", ""}}, "")
+		rec := h.Step()
+		if !rec.HasText("20") || rec.HasText("30") {
+			t.Errorf("the axis is not for the highest value: %q", rec.Texts())
+		}
+		if n := rec.Count(guitest.OpFillRoundRect); c.bars && n != 5 {
+			t.Errorf("%d bars, want 5", n)
+		}
+		b := c.Widget().Bounds()
+		h.MoveMouse(b.Center().X, b.Center().Y)
+		rec = h.Step()
+		for _, text := range []string{"now 1", "20 W", "then 1", "10 W", "Change", "more"} {
+			if !rec.HasText(text) {
+				t.Errorf("no %q in %q", text, rec.Texts())
+			}
+		}
+		h.MoveMouse(b.Max().X-5, b.Center().Y)
+		if rec = h.Step(); rec.HasText("Change") || !rec.HasText("No readings") {
+			t.Errorf("without readings: %q", rec.Texts())
+		}
+	}
+}

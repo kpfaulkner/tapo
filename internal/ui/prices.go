@@ -25,10 +25,13 @@ type prices struct {
 	source Source
 	close  func()
 	book   price.Book
+	cycle  price.Cycle
 
 	replaces  string // the date of the list being changed, or empty for a new one
 	before    string // what was entered when the list was opened
 	date      *ui.DateField
+	supply    *ui.TextField
+	bill      *billFields
 	seasons   []*season // in order
 	current   *season   // the one being shown
 	listBar   *ui.Container
@@ -53,7 +56,10 @@ func (p *prices) load() error {
 	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 	defer cancel()
 	var err error
-	p.book, err = p.source.Prices(ctx)
+	if p.book, err = p.source.Prices(ctx); err != nil {
+		return err
+	}
+	p.cycle, err = p.source.Cycle(ctx)
 	return err
 }
 
@@ -94,6 +100,15 @@ func (p *prices) show(l price.List, replaces string) {
 	}
 	root.Add(from)
 
+	p.supply = ui.NewTextField(ui.Placeholder("0"))
+	if l.Supply != 0 {
+		p.supply.SetText(l.Supply.Format())
+	}
+	supply := newBox(ui.HBox(12))
+	supply.Add(ui.NewLabel("Daily supply charge in dollars"))
+	supply.Add(p.supply)
+	root.Add(supply)
+
 	p.seasonBar = newBox(ui.HBox(12))
 	root.Add(p.seasonBar)
 	p.editors = newBox(ui.VBox(8))
@@ -113,8 +128,10 @@ func (p *prices) show(l price.List, replaces string) {
 		p.current = p.seasons[l.SeasonAt(time.Now())]
 	}
 	p.updateSeasons()
+	p.bill = newBillFields(p.cycle)
 	p.before = p.entered()
 
+	root.Add(p.bill.root)
 	root.Add(p.message)
 	buttons := newBox(ui.HBox(12))
 	save := ui.NewButton("Save")
@@ -147,7 +164,7 @@ func (p *prices) leave(next, keep func()) {
 func (p *prices) entered() string {
 	var b strings.Builder
 	d, _ := p.date.Value()
-	b.WriteString(d.Format(price.DateLayout))
+	fmt.Fprintf(&b, "%s %q %v", d.Format(price.DateLayout), p.supply.Text(), p.bill.read())
 	for _, s := range p.seasons {
 		fmt.Fprintf(&b, "\n%s %q", s.start, s.weekday.texts())
 		if s.different.IsChecked() {
@@ -299,10 +316,18 @@ func (p *prices) remove() {
 
 func (p *prices) save() {
 	l, err := p.list()
+	cycle := p.bill.read()
+	if err == nil {
+		err = cycle.Check()
+	}
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 		defer cancel()
-		err = p.source.SavePrices(ctx, l, p.replaces)
+		// The prices can be refused, so they go first.
+		if err = p.source.SavePrices(ctx, l, p.replaces); err == nil {
+			p.replaces = l.StartsOn // if the rest fails, saving again replaces it
+			err = p.source.SaveCycle(ctx, cycle)
+		}
 	}
 	if err != nil {
 		p.message.SetText("Not saved: " + err.Error() + ".")
@@ -316,6 +341,12 @@ func (p *prices) list() (price.List, error) {
 	var l price.List
 	if d, ok := p.date.Value(); ok {
 		l.StartsOn = d.Format(price.DateLayout)
+	}
+	if text := p.supply.Text(); strings.TrimSpace(text) != "" {
+		var err error
+		if l.Supply, err = price.Parse(text); err != nil {
+			return l, fmt.Errorf("the supply charge: %w", err)
+		}
 	}
 	for _, s := range p.seasons {
 		read, err := s.read()
@@ -333,6 +364,57 @@ func (p *prices) list() (price.List, error) {
 		p.updateSeasons()
 	}
 	return l, err
+}
+
+// billFields choose when bills start, which is the same for all prices.
+type billFields struct {
+	root   *ui.Container
+	months int
+	first  *ui.DateField
+}
+
+func newBillFields(c price.Cycle) *billFields {
+	b := &billFields{root: newBox(ui.HBox(12)), months: c.Months}
+	options := []ui.DateFieldOption{ui.DateFieldFormat(dateLayout)}
+	if d, err := time.Parse(price.DateLayout, c.StartsOn); err == nil {
+		options = append(options, ui.DateFieldValue(d))
+	}
+	b.first = ui.NewDateField(options...)
+	from := newBox(ui.HBox(12))
+	from.Add(ui.NewLabel("The first day of any bill is"))
+	from.Add(b.first)
+	show := func() {
+		if b.months > 0 {
+			b.root.Add(from)
+		} else {
+			b.root.Remove(from)
+		}
+	}
+	menu := ui.NewDropdown([]string{"a calendar month", "1 month", "2 months", "3 months"}, ui.DropdownSelected(b.months))
+	menu.OnSelect(func(i int) {
+		changed := (i > 0) != (b.months > 0)
+		b.months = i
+		if changed {
+			show()
+		}
+	})
+	b.root.Add(ui.NewLabel("Your bill covers"))
+	b.root.Add(menu)
+	if b.months > 0 {
+		show()
+	}
+	return b
+}
+
+func (b *billFields) read() price.Cycle {
+	if b.months == 0 {
+		return price.Cycle{}
+	}
+	c := price.Cycle{Months: b.months}
+	if d, ok := b.first.Value(); ok {
+		c.StartsOn = d.Format(price.DateLayout)
+	}
+	return c
 }
 
 func formatDate(date string) string {

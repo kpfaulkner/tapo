@@ -58,11 +58,18 @@ type Config struct {
 	// Find looks for plugs on the network and Connect returns one of them.
 	Find    func(context.Context) ([]Plug, error)
 	Connect func(addr string) monitor.Device
+
+	// Backup makes a backup of the database in a folder, which is empty for the
+	// usual one. It is nil if there are to be none.
+	Backup func(ctx context.Context, folder string) (warning string, err error)
+	// Notify shows a notification to the user. It is nil if this system can't.
+	Notify func(title, text string) error
 }
 
 type recorder struct {
 	Config
 	history *history.Recorder
+	alerts  *alerts
 	polls   map[string]*polling // by key
 
 	mu                       sync.Mutex
@@ -73,15 +80,23 @@ type recorder struct {
 // polling is the polling of one plug.
 type polling struct {
 	addr    string
+	mac     string // empty until it is known. Only read this after done.
 	cancel  context.CancelFunc
 	done    chan struct{}
 	missing atomic.Bool // the plug cannot be reached
 	blocked atomic.Bool // as in maybeBlocked
 }
 
+func newRecorder(c Config) *recorder {
+	r := &recorder{Config: c, polls: map[string]*polling{}}
+	r.alerts = newAlerts(r)
+	r.history = history.NewRecorder(r.alerts)
+	return r
+}
+
 // Run records until ctx is done or the app asks it to stop.
 func Run(ctx context.Context, c Config) error {
-	r := &recorder{Config: c, history: history.NewRecorder(c.DB), polls: map[string]*polling{}}
+	r := newRecorder(c)
 	if err := r.write(c.DB.StartRecorder); err != nil {
 		return fmt.Errorf("start recorder: %w", err)
 	}
@@ -111,6 +126,11 @@ func Run(ctx context.Context, c Config) error {
 	var lastFind time.Time
 	ticker := time.NewTicker(beatInterval)
 	defer ticker.Stop()
+	b := &backups{recorder: r}
+	defer func() {
+		cancel()
+		b.running.Wait()
+	}()
 	for {
 		if len(c.Fixed) == 0 && !finding && time.Since(lastFind) >= r.findDelay() {
 			finding = true
@@ -137,6 +157,8 @@ func Run(ctx context.Context, c Config) error {
 			if stop {
 				return nil
 			}
+			b.check(ctx, time.Now())
+			r.alerts.check(ctx, time.Now())
 		}
 	}
 }
@@ -196,6 +218,9 @@ func (r *recorder) found(ctx context.Context, plugs []Plug, err error) {
 func (r *recorder) start(ctx context.Context, key, addr string, d monitor.Device) {
 	ctx, cancel := context.WithCancel(ctx)
 	p := &polling{addr: addr, cancel: cancel, done: make(chan struct{})}
+	if len(r.Fixed) == 0 {
+		p.mac = key
+	}
 	r.polls[key] = p
 	lastProblem := ""
 	go func() {
@@ -216,6 +241,10 @@ func (r *recorder) start(ctx context.Context, key, addr string, d monitor.Device
 			lastProblem = problem
 			p.missing.Store(s.Err != nil && !errors.Is(s.Err, plug.ErrAuthRejected))
 			p.blocked.Store(maybeBlocked(s.Err))
+			if s.Info.MAC != "" {
+				p.mac = s.Info.MAC
+			}
+			r.alerts.answered(p.mac, !p.missing.Load())
 			r.save(s)
 		})
 	}()
@@ -225,6 +254,7 @@ func (r *recorder) stop(key string) {
 	p := r.polls[key]
 	p.cancel()
 	<-p.done
+	r.alerts.answered(p.mac, false)
 	delete(r.polls, key)
 	if err := r.write(func(ctx context.Context) error { return r.DB.RemoveLive(ctx, p.addr) }); err != nil {
 		r.Log.Print("remove live values: ", err)

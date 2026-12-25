@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"image/color"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -67,7 +68,8 @@ type Graphs struct {
 	root, filters        *ui.Container
 	plugs                *ui.DropdownCombo
 	problem              *ui.Label
-	power, today, month  *ui.Label
+	figures              [3]figure
+	times                *ui.Label // what the graphs cover, if they don't end now
 	powerChart, barChart *chart.Chart
 	legend               *chart.Legend
 	powerTitle, barTitle *graphTitle
@@ -78,12 +80,31 @@ type Graphs struct {
 	devices []store.Device  // in the dropdown, by name
 	choice  string          // allPlugs, combined, or the MAC address of a plug
 	hidden  map[string]bool // by MAC address, or otherPlugs
-	period  graph.Range
+	view    graph.View
+	past    []graph.View // for Back, newest last
 	data    graph.Data
-	shown   graph.Range // the range of data
-	active  bool
-	loads   int                       // identifies the newest load, as they can finish out of order
-	latest  map[string]monitor.Status // by address
+	shown   graph.View // the view of data
+
+	compare     graph.Back // what was chosen
+	before      graph.Data // the earlier period, if shownBack is not 0
+	shownBack   graph.Back
+	compareMenu *graphTitle
+	plugsBox    *ui.Container
+	missed      bool // data that arrived during a drag was not shown
+	active      bool
+	loads       int                       // identifies the newest load, as they can finish out of order
+	latest      map[string]monitor.Status // by address
+
+	earlier, later, back, reset *ui.Button
+	points, bars                []graph.Point // the slots of the graphs
+}
+
+// figure is a number at the top, with its name.
+type figure struct{ name, value *ui.Label }
+
+func (f figure) set(name, value string) {
+	f.name.SetText(name)
+	f.value.SetText(value)
 }
 
 // NewGraphs returns graphs of the readings in source.
@@ -96,23 +117,28 @@ func NewGraphs(app *ui.App, source graph.Source) *Graphs {
 		problem:    ui.NewLabel(""),
 		powerChart: chart.NewLine(),
 		barChart:   chart.NewBars(),
-		period:     graph.LastDay,
+		times:      ui.NewLabel(""),
+		view:       graph.View{Range: graph.LastDay},
 		latest:     map[string]monitor.Status{},
 		hidden:     map[string]bool{},
+		plugsBox:   newBox(ui.HBox(0)),
 	}
 	g.legend = chart.NewLegend(app, func(key string) {
+		if key == nowKey {
+			return // there would be nothing to compare with
+		}
 		g.hidden[key] = !g.hidden[key]
 		g.draw()
 	}, func(name string) {
 		g.powerChart.Highlight(name)
 		g.barChart.Highlight(name)
 	})
-	periods := ui.NewDropdown(graph.RangeNames(), ui.DropdownSelected(int(g.period)))
-	periods.OnSelect(func(i int) {
-		g.period = graph.Range(i)
-		g.Refresh()
-	})
+	periods := ui.NewDropdown(graph.RangeNames(), ui.DropdownSelected(int(g.view.Range)))
+	periods.OnSelect(func(i int) { g.showRange(graph.Range(i)) })
+	g.compareMenu = newGraphTitle(func(i int) { g.compareWith(backs[i]) }, backNames[:len(backNames)-1]...)
 	g.filters.Add(periods)
+	g.filters.Add(g.plugsBox)
+	g.filters.Add(g.compareMenu.box)
 	g.powerTitle = newGraphTitle(func(i int) {
 		g.lineChoice = i
 		g.draw()
@@ -124,22 +150,49 @@ func NewGraphs(app *ui.App, source graph.Source) *Graphs {
 	g.showDevices(nil)
 
 	figures := newBox(ui.HBox(48))
-	figure := func(name string) *ui.Label {
-		value := ui.NewLabel(noValue, ui.LabelFont(ui.DefaultFont(24)))
+	for i := range g.figures {
+		f := figure{ui.NewLabel(""), ui.NewLabel(noValue, ui.LabelFont(ui.DefaultFont(24)))}
 		box := newBox(ui.VBox(2))
-		box.Add(ui.NewLabel(name))
-		box.Add(value)
+		box.Add(f.name)
+		box.Add(f.value)
 		figures.Add(box)
-		return value
+		g.figures[i] = f
 	}
-	g.power, g.today, g.month = figure("Power now"), figure("Today"), figure("This month")
+
+	button := func(text string, onClick func()) *ui.Button {
+		b := ui.NewButton(text)
+		b.OnClick(onClick)
+		return b
+	}
+	g.earlier = button("Earlier", func() { g.move(g.view.Earlier(time.Now())) })
+	g.later = button("Later", func() { g.move(g.view.Later(time.Now())) })
+	g.back = button("Back", func() {
+		last := len(g.past) - 1
+		g.view, g.past = g.past[last], g.past[:last]
+		g.Refresh()
+	})
+	g.reset = button("Reset", func() { g.showRange(g.view.Range) })
+	moves := newBox(ui.HBox(12))
+	for _, b := range []*ui.Button{g.earlier, g.later, g.back, g.reset} {
+		moves.Add(b)
+	}
+	top := newBox(ui.HBox(12))
+	top.Add(g.filters)
+	top.Add(moves)
+	powerRow := newBox(ui.HBox(12))
+	powerRow.Add(g.powerTitle.box)
+	powerRow.Add(g.times)
+	g.enableMoves()
+	g.zoomOnDrag(g.powerChart, func() ([]graph.Point, time.Duration) { return g.points, g.data.Step })
+	g.zoomOnDrag(g.barChart, func() ([]graph.Point, time.Duration) { return g.bars, g.data.BarStep })
+	g.updateFigures()
 
 	g.root.SetPadding(padding)
-	g.root.Add(g.filters)
+	g.root.Add(top)
 	g.root.Add(figures)
 	g.root.Add(g.problem)
 	g.root.Add(g.legend)
-	g.root.Add(g.powerTitle.box)
+	g.root.Add(powerRow)
 	g.root.Add(g.powerChart.Widget(), ui.Weight(1))
 	g.root.Add(g.barTitle.box)
 	g.root.Add(g.barChart.Widget(), ui.Weight(1))
@@ -170,7 +223,56 @@ func (g *Graphs) Show(plugs []monitor.Status) {
 // single reports whether a single plug is chosen.
 func (g *Graphs) single() bool { return g.choice != allPlugs && g.choice != combined }
 
+// showRange shows a range from the dropdown, forgetting all zooms and moves.
+func (g *Graphs) showRange(r graph.Range) {
+	g.view, g.past = graph.View{Range: r}, nil
+	g.Refresh()
+}
+
+// move shows other times, which Back undoes.
+func (g *Graphs) move(v graph.View) {
+	if v == g.view {
+		return
+	}
+	g.past = append(g.past, g.view)
+	g.view = v
+	g.Refresh()
+}
+
+func (g *Graphs) enableMoves() {
+	now := time.Now()
+	g.earlier.SetEnabled(g.view.HasEarlier(g.data.First, now))
+	g.later.SetEnabled(g.view.HasLater(now))
+	g.back.SetEnabled(len(g.past) > 0)
+	g.reset.SetEnabled(!g.view.Live())
+}
+
+// zoomOnDrag zooms in on what is dragged over. slots returns what the chart
+// shows, and how long each slot is.
+func (g *Graphs) zoomOnDrag(c *chart.Chart, slots func() ([]graph.Point, time.Duration)) {
+	times := func(first, last int) (from, to time.Time) {
+		points, step := slots()
+		return points[first].Start, graph.Next(points[last].Start, step)
+	}
+	c.OnDrag(func(first, last int) string {
+		from, to := times(first, last)
+		return formatTimes(from, to) + " (" + formatLength(to.Sub(from)) + ")"
+	}, func(first, last int, ok bool) {
+		if ok {
+			g.move(g.view.Zoom(times(first, last)))
+		}
+		if g.missed {
+			g.missed = false
+			g.Refresh()
+		}
+	})
+}
+
 func (g *Graphs) updateFigures() {
+	if !g.shown.Live() || g.compares() {
+		g.sumFigures()
+		return
+	}
 	var watts float64
 	var today, month int
 	live, counted := false, false
@@ -195,31 +297,109 @@ func (g *Graphs) updateFigures() {
 	if counted {
 		todayText, monthText = formatEnergy(today), formatEnergy(month)
 	}
-	g.power.SetText(power)
-	g.today.SetText(todayText)
-	g.month.SetText(monthText)
+	g.figures[0].set("Power now", power)
+	g.figures[1].set("Today", todayText)
+	g.figures[2].set("This month", monthText)
+}
+
+// sumFigures shows figures for the times in the graphs. The average only counts
+// the time with readings.
+func (g *Graphs) sumFigures() {
+	now := g.sum(g.data)
+	power, energy, cost := noValue, noValue, noValue
+	if now.powered {
+		power = formatWatts(now.watts)
+	}
+	if now.used {
+		energy, cost = formatKWh(now.kWh), formatCost(now.dollars)
+	}
+	powerName, energyName, costName := "Average power", "Energy used", "Cost"
+	if g.compares() {
+		was := g.sum(g.before)
+		sure := now.complete && was.complete
+		if now.powered && was.powered {
+			powerName += ", " + formatChange(now.watts, was.watts, sure, formatWatts)
+		}
+		if now.used && was.used {
+			energyName += ", " + formatChange(now.kWh, was.kWh, sure, formatKWh)
+			costName += ", " + formatChange(now.dollars, was.dollars, sure, formatCost)
+		}
+	}
+	g.figures[0].set(powerName, power)
+	g.figures[1].set(energyName, energy)
+	if g.data.Priced {
+		g.figures[2].set(costName, cost)
+	} else {
+		g.figures[2].set("", "")
+	}
+}
+
+// sums is what the chosen plugs used in a graph.
+type sums struct {
+	watts, kWh, dollars     float64
+	powered, used, complete bool // whether there are readings, and for nearly all of it
+}
+
+func (g *Graphs) sum(d graph.Data) sums {
+	s := sums{complete: true}
+	for _, p := range d.Plugs {
+		if g.single() && p.Device.MAC != g.choice {
+			continue
+		}
+		if sum, n := sumPoints(p.Power); n > 0 {
+			s.watts += sum / float64(n)
+			s.powered = true
+		}
+		sum, n := sumPoints(p.Energy)
+		s.kWh += sum
+		s.used = s.used || n > 0
+		sum, _ = sumPoints(p.Cost)
+		s.dollars += sum
+		s.complete = s.complete && p.Complete
+	}
+	return s
+}
+
+// sumPoints adds up the points that have a value, and counts them.
+func sumPoints(points []graph.Point) (sum float64, n int) {
+	for _, p := range points {
+		if p.OK {
+			sum += p.Value
+			n++
+		}
+	}
+	return sum, n
 }
 
 // Refresh loads the charts again in the background. The old ones stay until the
 // new data arrives.
 func (g *Graphs) Refresh() {
+	g.enableMoves()
 	if !g.active {
 		return
 	}
 	g.loads++
-	load, period := g.loads, g.period
-	var data graph.Data
+	load, view, back := g.loads, g.view, g.compare
+	var data, before graph.Data
 	var err error
 	g.app.Async(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
 		defer cancel()
-		data, err = graph.Load(ctx, g.source, period, time.Now())
+		now := time.Now()
+		data, err = graph.Load(ctx, g.source, view, now)
+		if err == nil && back > 0 {
+			before, err = graph.LoadBefore(ctx, g.source, view, back, now)
+		}
 	}, func() {
 		if load != g.loads {
 			return
 		}
 		if err != nil {
 			g.problem.SetText("Could not load the graphs: " + err.Error())
+			return
+		}
+		if g.powerChart.Dragging() || g.barChart.Dragging() {
+			g.missed = true
 			return
 		}
 		var devices []store.Device
@@ -232,7 +412,13 @@ func (g *Graphs) Refresh() {
 		if !slices.Equal(devices, g.devices) {
 			g.showDevices(devices)
 		}
-		g.data, g.shown = data, period
+		g.data, g.shown = data, view
+		g.before, g.shownBack = before, back
+		if graph.HasYear(data.First, time.Now()) {
+			g.compareMenu.setNames(backNames)
+		}
+		g.enableMoves()
+		g.updateFigures()
 		g.draw()
 	})
 }
@@ -257,6 +443,18 @@ func (t *graphTitle) show(choice int) {
 	if t.menu != nil && t.menu.Selected() == choice {
 		return
 	}
+	t.replace(choice)
+}
+
+// setNames changes the choices, keeping the one that was made.
+func (t *graphTitle) setNames(names []string) {
+	if len(names) != len(t.names) {
+		t.names = names
+		t.replace(t.menu.Selected())
+	}
+}
+
+func (t *graphTitle) replace(choice int) {
 	clearBox(t.box)
 	t.menu = ui.NewDropdown(t.names, ui.DropdownSelected(choice))
 	t.menu.OnSelect(t.onChange)
@@ -271,8 +469,8 @@ type line struct {
 }
 
 // lines returns what the choice in the dropdown shows, including hidden plugs.
-func (g *Graphs) lines() []line {
-	plugs := g.data.Plugs
+func (g *Graphs) lines(d graph.Data) []line {
+	plugs := d.Plugs
 	if g.choice == combined && len(plugs) > 0 {
 		return []line{{Series: graph.Combine(plugs)}}
 	}
@@ -296,7 +494,7 @@ func (g *Graphs) lines() []line {
 
 // draw shows the loaded data.
 func (g *Graphs) draw() {
-	lines := g.lines()
+	lines := g.lines(g.data)
 	var legend []chart.Item
 	var shown []line
 	for _, l := range lines {
@@ -321,43 +519,24 @@ func (g *Graphs) draw() {
 		problem = "There are no prices yet, so costs can't be shown. Enter them in the Costs tab."
 	}
 	g.problem.SetText(problem)
+	times := ""
+	if !g.shown.Live() && !g.compares() { // otherwise it's in the legend
+		times = formatTimes(g.shown.From, g.shown.To)
+	}
+	g.times.SetText(times)
 	g.powerTitle.show(lineShows)
 	g.barTitle.show(barShows)
 
+	if g.compares() && len(lines) == 1 {
+		g.drawCompared(lines[0], lineShows, barShows)
+		return
+	}
 	empty := "No readings in this period"
 	if len(shown) == 0 && len(lines) > 0 {
 		empty = "All plugs are hidden"
 	}
-	power := func(s graph.Series) []chart.Value {
-		if lineShows == lineTotal {
-			return values(s.CostSoFar, func(i int) string { return formatCost(s.CostSoFar[i].Value) + " so far" })
-		}
-		out := values(s.Power, func(i int) string { return formatWatts(s.Power[i].Value) })
-		if !g.data.Priced {
-			return out
-		}
-		for i := range out {
-			cents := s.Power[i].Value / 1000 * g.data.PerKWh[i] * 100 // per hour
-			out[i].Text += ", " + formatRate(cents)
-			if lineShows == lineCost {
-				out[i].Value = cents
-			}
-		}
-		return out
-	}
-	used := func(s graph.Series) []chart.Value {
-		points := s.Energy
-		if barShows == barCost {
-			points = s.Cost
-		}
-		return values(points, func(i int) string {
-			text := formatKWh(s.Energy[i].Value)
-			if g.data.Priced {
-				text += ", " + formatCost(s.Cost[i].Value)
-			}
-			return text
-		})
-	}
+	power := func(s graph.Series) []chart.Value { return powerValues(g.data, s, lineShows) }
+	used := func(s graph.Series) []chart.Value { return useValues(g.data, s, barShows) }
 	var powers, uses []chart.Series
 	var all []graph.Series
 	for _, l := range shown {
@@ -366,8 +545,43 @@ func (g *Graphs) draw() {
 		all = append(all, l.Series)
 	}
 	total := graph.Combine(all)
-	g.powerChart.Show(slots(total.Power, g.shown, powerName(g.shown)), powers, power(total), empty)
-	g.barChart.Show(slots(total.Energy, g.shown, energyName(g.shown)), uses, used(total), empty)
+	g.points, g.bars = total.Power, total.Energy
+	g.powerChart.Show(slots(g.points, g.data.Step, powerName), powers, power(total), empty)
+	g.barChart.Show(slots(g.bars, g.data.BarStep, energyName), uses, used(total), empty)
+}
+
+// powerValues returns what the line graph shows for a series in d.
+func powerValues(d graph.Data, s graph.Series, shows int) []chart.Value {
+	if shows == lineTotal {
+		return values(s.CostSoFar, func(i int) string { return formatCost(s.CostSoFar[i].Value) + " so far" })
+	}
+	out := values(s.Power, func(i int) string { return formatWatts(s.Power[i].Value) })
+	if !d.Priced {
+		return out
+	}
+	for i := range out {
+		cents := s.Power[i].Value / 1000 * d.PerKWh[i] * 100 // per hour
+		out[i].Text += ", " + formatRate(cents)
+		if shows == lineCost {
+			out[i].Value = cents
+		}
+	}
+	return out
+}
+
+// useValues returns what the bars show for a series in d.
+func useValues(d graph.Data, s graph.Series, shows int) []chart.Value {
+	points := s.Energy
+	if shows == barCost {
+		points = s.Cost
+	}
+	return values(points, func(i int) string {
+		text := formatKWh(s.Energy[i].Value)
+		if d.Priced {
+			text += ", " + formatCost(s.Cost[i].Value)
+		}
+		return text
+	})
 }
 
 func values(points []graph.Point, text func(i int) string) []chart.Value {
@@ -398,64 +612,115 @@ func (g *Graphs) showDevices(devices []store.Device) {
 		names = append(names, g.name(d))
 		choices = append(choices, d.MAC)
 	}
-	if g.plugs != nil {
-		g.filters.Remove(g.plugs)
-	}
+	clearBox(g.plugsBox)
 	g.plugs = ui.NewDropdown(names, ui.DropdownSelected(max(0, slices.Index(choices, g.choice))))
 	g.plugs.OnSelect(func(i int) {
 		g.choice = choices[i]
+		if g.choice == allPlugs {
+			g.compare = graph.NotBack
+			g.compareMenu.show(0)
+		}
 		g.updateFigures()
 		g.draw()
 	})
-	g.filters.Add(g.plugs)
+	g.plugsBox.Add(g.plugs)
 }
 
-// powerName and energyName name one point or bar.
-func powerName(r graph.Range) func(time.Time) string {
-	layout := "Mon 2 Jan 15:04"
-	if r == graph.LastHour {
-		layout = "15:04"
+// powerName and energyName name one point or bar in a graph of the given length.
+func powerName(p graph.Point, _, length time.Duration) string {
+	if length <= 2*time.Hour {
+		return p.Start.Format("15:04")
 	}
-	return func(t time.Time) string { return t.Format(layout) }
+	return p.Start.Format("Mon 2 Jan 15:04")
 }
 
-func energyName(r graph.Range) func(time.Time) string {
-	return func(t time.Time) string {
-		switch r {
-		case graph.LastHour:
-			return t.Format("15:04") + " to " + t.Add(5*time.Minute).Format("15:04")
-		case graph.LastDay:
-			return t.Format("Mon 15:04") + " to " + t.Add(time.Hour).Format("15:04")
-		}
-		return t.Format("Mon 2 Jan")
+func energyName(p graph.Point, step, length time.Duration) string {
+	end := graph.Next(p.Start, step)
+	switch {
+	case step > 12*time.Hour:
+		return p.Start.Format("Mon 2 Jan")
+	case length <= 2*time.Hour:
+		return p.Start.Format("15:04") + " to " + end.Format("15:04")
 	}
+	return p.Start.Format("Mon 15:04") + " to " + end.Format("15:04")
 }
 
-// slots returns the horizontal axis for a chart of points. There is an axis label wherever a new
-// 10 minutes, 4 hours or day starts, depending on the range.
-func slots(points []graph.Point, r graph.Range, name func(time.Time) string) []chart.Slot {
-	layout := map[graph.Range]string{graph.LastHour: "15:04", graph.LastDay: "15:04",
-		graph.LastWeek: "Mon 2", graph.LastMonth: "2 Jan"}[r]
-	group := func(t time.Time) int {
-		switch r {
-		case graph.LastHour:
-			return t.Hour()*6 + t.Minute()/10
-		case graph.LastDay:
-			return t.Hour() / 4
-		}
-		return t.YearDay()
+// tick says how often there is a label on the horizontal axis, and what it says,
+// for graphs of up to a certain length.
+type tick struct {
+	upTo    time.Duration
+	minutes int
+	layout  string
+}
+
+var ticks = []tick{
+	{30 * time.Minute, 5, "15:04"},
+	{90 * time.Minute, 10, "15:04"},
+	{4 * time.Hour, 30, "15:04"},
+	{12 * time.Hour, 60, "15:04"},
+	{36 * time.Hour, 240, "15:04"},
+	{10 * 24 * time.Hour, 24 * 60, "Mon 2"},
+	{math.MaxInt64, 24 * 60, "2 Jan"},
+}
+
+// slots returns the horizontal axis for a chart of points that are step long.
+// There is a label at the first point of each new 4 hours, day and so on.
+func slots(points []graph.Point, step time.Duration, name func(p graph.Point, step, length time.Duration) string) []chart.Slot {
+	if len(points) == 0 {
+		return nil
+	}
+	length := graph.Next(points[len(points)-1].Start, step).Sub(points[0].Start)
+	tick := ticks[slices.IndexFunc(ticks, func(t tick) bool { return length <= t.upTo })]
+	// Which label a point belongs to, and whether it is right at it.
+	group := func(t time.Time) (label int, exact bool) {
+		minutes := t.Hour()*60 + t.Minute()
+		return t.YearDay()*10_000 + minutes/tick.minutes, minutes%tick.minutes == 0
 	}
 	out := make([]chart.Slot, len(points))
+	last := 0
 	for i, p := range points {
-		out[i] = chart.Slot{Name: name(p.Start)}
-		// The period before the first point is not known to be another group,
-		// except that day bars always start one.
-		dayBar := i == 0 && len(points) > 1 && points[1].Start.Sub(p.Start) > 12*time.Hour
-		if dayBar || i > 0 && group(p.Start) != group(points[i-1].Start) {
-			out[i].Tick = p.Start.Format(layout)
+		out[i] = chart.Slot{Name: name(p, step, length)}
+		label, exact := group(p.Start)
+		if i == 0 && exact || i > 0 && label != last {
+			out[i].Tick = p.Start.Format(tick.layout)
 		}
+		last = label
 	}
 	return out
+}
+
+// formatTimes names the time between two times, leaving out what is obvious.
+func formatTimes(from, to time.Time) string {
+	const date, dateTime = "Mon 2 Jan 2006", "Mon 2 Jan 2006 15:04"
+	midnight := func(t time.Time) bool { return t.Hour() == 0 && t.Minute() == 0 }
+	lastDay := to.Add(-time.Nanosecond) // midnight belongs to the day before
+	sameDay := from.Format(date) == lastDay.Format(date)
+	switch {
+	case midnight(from) && midnight(to) && sameDay:
+		return from.Format(date)
+	case midnight(from) && midnight(to):
+		return from.Format(date) + " to " + lastDay.Format(date)
+	case sameDay:
+		return from.Format("Mon 2 Jan 2006, 15:04") + " to " + to.Format("15:04")
+	}
+	return from.Format(dateTime) + " to " + to.Format(dateTime)
+}
+
+// formatLength writes a length as days, or as hours and minutes.
+func formatLength(d time.Duration) string {
+	const day = 24 * time.Hour
+	// Daylight saving time makes some days an hour longer or shorter.
+	if days := d.Round(day); days >= 2*day && (d-days).Abs() <= time.Hour {
+		return fmt.Sprintf("%d days", days/day)
+	}
+	hours, minutes := int(d.Hours()), int(d.Minutes())%60
+	switch {
+	case hours == 0:
+		return fmt.Sprintf("%d min", minutes)
+	case minutes == 0:
+		return fmt.Sprintf("%d h", hours)
+	}
+	return fmt.Sprintf("%d h %d min", hours, minutes)
 }
 
 // formatRate uses an extra decimal for small amounts.

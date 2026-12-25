@@ -28,7 +28,15 @@ M7 (done). On the graph page... allow all plugs to be displayed at once so it's 
 M8 (done). Allow prices/costs to not just be weekday vs weekends... but also prices change for date ranges. eg. between 1st Jan to 30th March might be one set of prices... then April to July might be another set.   So allow the user to also define different sets of prices for different date ranges.
 M9 (done). On graph page, allow the line graph to switch between average power (W) and cost.
 M10. Support macOS, including recording in the background from login.
-M11. Back up the history automatically, restore it, and export readings and costs to CSV.
+M11 (done). Back up the history automatically, restore it, and export readings and costs to CSV.
+M12 (done). In graphs, allow use to select timerange (by clicking/dragging on graph) to filter down to specific time ranges. Ie zoom in on time ranges and have graphs/details redisplayed.
+M13 (done). Alerts. A Windows notification when a plug does something worth knowing, by rules set for each plug. eg. the fridge has used almost nothing for 3 hours, the heater has been on for 4 hours, the washing machine has finished, or a plug can't be reached.
+M14 (done). Compare periods. This month against last month for each plug, in kWh and dollars, and two periods on one graph.
+M15 (done). Bill estimate. Include the daily supply charge, and show what the current bill is heading for.
+M16. Tray icon. Power now beside the Windows clock, a click to open the app, and a sign that recording works.
+M17. macOS menu bar. The same as M16 for a Mac: power now in the menu bar, with a menu to see each plug and open the app.
+M18. Build with GitHub Actions. Windows on every push to main, macOS only when a tag is created, to limit the cost.
+M19. In Windows (unsure about MacOS) there is no icon for the application (in the task bar)
 
 ## Milestone designs
 
@@ -808,7 +816,7 @@ On a Mac:
 
 ### M11: backup and export
 
-**Status:** designed, not started.
+**Status:** done. Tested with simulated plugs, and with a copy of the real history. Remaining checks are below.
 
 All history and prices are in one file on one PC. This milestone keeps copies of it, puts one back when needed, and exports readings for use in a spreadsheet.
 
@@ -824,9 +832,9 @@ A fourth tab, **Data**, beside Costs:
 #### Daily backup
 
 - **On by default**, to a `backups` folder beside the database. That protects against a damaged file or a mistake, but not a failed disk, so the tab suggests choosing a folder on another drive or one that syncs, such as OneDrive.
-- **Made by the recorder,** as it's the program that is always running. It makes one when the newest is over a day old, including soon after it starts. The app only shows the result, and passes on "Back up now" through the database, as it does for stopping the recorder.
+- **Made by the recorder,** as it's the program that is always running. It makes one when the newest is over a day old, including soon after it starts, but not before there are any readings. The app only shows the result, and passes on "Back up now" through the database, as it does for stopping the recorder.
 - **A proper copy:** just copying `tapo.db` isn't safe, as the newest readings are often still in `tapo.db-wal`. SQLite's `VACUUM INTO` makes a complete, single file while recording goes on.
-- **Checked before it counts:** the copy is made in the same folder under a temporary name, checked with SQLite's `quick_check`, compressed, and only then given its real name. An unfinished backup can't be mistaken for a good one.
+- **Checked before it counts:** the copy is made beside the database and checked with SQLite's `quick_check`. It's then compressed into the backup folder under a temporary name, read back, and only then given its real name. A folder that syncs only gets the finished file. An unfinished backup can't be mistaken for a good one.
 - **Named by local date and time,** such as `tapo-2026-12-25-0930.db.gz`.
 - **Contents:** all readings and prices. The Tapo login isn't in the database, so it isn't in the backup.
 
@@ -840,23 +848,24 @@ Measured with made-up readings, for five plugs and a full year:
 
 #### How many are kept
 
-The newest 7 daily backups, and the first of each of the last 3 months. Every backup holds the whole history, so older ones only matter if a problem goes unnoticed. After a year that's up to 10 files and about 0.3 GB.
+The newest backup of each of the last 7 days that have one, and the first of each of the last 3 months. Every backup holds the whole history, so older ones only matter if a problem goes unnoticed. After a year that's up to 10 files and about 0.3 GB.
 
 - Only files with the app's own naming are ever deleted, and only after a new backup has succeeded.
-- **Nothing is deleted if the new backup has fewer readings than the one before.** History only grows, so that means something is wrong, such as a new empty database using the same folder. The tab says so.
+- **Nothing is deleted if the new backup has fewer readings than any of the others.** Each backup holds its number of readings, so they don't have to be unpacked. History only grows, so that means something is wrong, such as a new empty database using the same folder. The tab says so. It also happens after restoring an old backup, until the history has caught up.
+- Each computer needs a folder of its own, as the names don't say which one a backup is from.
 
 #### When a backup fails
 
-For example, if the drive is unplugged or full. The recorder carries on recording, tries again every hour, and writes the reason to `recorder.log`. The Data tab shows the problem. If there has been no backup for 7 days, it's also shown on the Plugs tab, as few people would look in the Data tab.
+For example, if the drive is unplugged or full. A chosen folder that is missing isn't created, as it may be on a drive that isn't connected. The recorder carries on recording, tries again every hour, and writes the reason to `recorder.log`. The Data tab shows the problem. If there has been no backup for 7 days, it's also shown on the Plugs tab, as few people would look in the Data tab.
 
 #### Restore
 
-1. **Restore...** opens a file dialog in the backup folder.
+1. **Restore...** opens a file dialog in the backup folder. It takes backups, and also plain `.db` files, such as one set aside by an earlier restore.
 2. The app unpacks the file to a temporary one and checks it: that it's undamaged, is a database of this app, and isn't from a newer version. A backup from an older version is upgraded as usual.
-3. It then asks, giving the dates: "Replace all history and prices with the backup from 24 Dec 2026? It has readings from 1 Mar 2026 to 24 Dec 2026."
+3. It then asks, giving the dates: "Restore this backup? It has readings from 1 Mar 2026 to 24 Dec 2026, and replaces all history and prices."
 4. The recorder stops, the current database is renamed to `tapo-before-restore-<date and time>.db`, the backup takes its place, and the recorder starts again.
 
-- The current database is never deleted, so a restore can be undone by hand. If a step fails, it's put back.
+- The current database is never deleted, so a restore can be undone by restoring that file. If a step fails, it's put back.
 - Readings made since the backup are missing afterwards. The plug's own count still covers today, so only the days in between are lost.
 - **If the database can't be opened,** the app now only shows an error. It will offer Restore there too, as that is when it's needed most.
 - **On a new PC,** or to move from Windows to a Mac: install the app, then restore the backup. The Tapo login has to be entered again.
@@ -877,11 +886,13 @@ For example, if the drive is unplugged or full. The recorder carries on recordin
 
 #### Settings
 
-Whether to back up, the folder and the last result are saved in the database, as both the app and the recorder need them. That takes a new `setting` table, so database version 5. Older versions of the app can't open the database after that.
+Whether to back up, the folder and the last result are saved in the database, as both the app and the recorder need them. That takes a new `backup` table with one row, so database version 5. Older versions of the app can't open the database after that.
 
-The folder belongs to one PC, so after a restore the current settings are kept, not the ones in the backup.
+The folder belongs to one PC, so after a restore the current settings are kept, not the ones in the backup. If the database couldn't be opened, they're unknown, so backups go on in the folder that the restored one came from.
 
-With `-sim`, there are no backups, unless `-db` is given and it's switched on.
+Choosing another folder makes a backup there straight away, which shows whether it works.
+
+With `-sim`, there are no backups.
 
 #### Structure
 
@@ -906,8 +917,592 @@ With `-sim`, there are no backups, unless `-db` is given and it's switched on.
 #### Done when
 
 - [ ] A backup is made every day without opening the app, and readings carry on without a gap.
-- [ ] A backup restored on another PC, or with an empty database, shows the same graphs and costs.
-- [ ] A damaged file, a file that isn't a backup, and one from a newer version are all refused, and the current history is unchanged.
-- [ ] If the backup folder is missing, recording carries on, the problem shows, and backups start again once it's back.
-- [ ] Old backups are deleted as described, and other files in the folder are left alone.
-- [ ] A daily export for last month adds up to the Costs tab, and opens correctly in Excel.
+- [ ] A backup restored on another PC, or with an empty database, shows the same graphs and costs. In tests, all readings come back.
+- [x] A damaged file, a file that isn't a backup, and one from a newer version are all refused, and the current history is unchanged.
+- [x] If the backup folder is missing, recording carries on, the problem shows, and backups start again once it's back.
+- [x] Old backups are deleted as described, and other files in the folder are left alone.
+- [x] An export adds up to the Costs tab.
+- [ ] An export opens correctly in Excel.
+
+### M12: zoom and move through the graphs
+
+**Status:** done. Tested with made-up readings. Remaining checks need the real ones.
+
+Dragging across a graph zooms in on those times, with finer detail. **Earlier** and **Later** buttons move through the history, which also makes readings older than 30 days visible for the first time.
+
+#### Zooming in
+
+- **Drag across either graph,** in either direction. The chosen part is shaded, with its start, end and length shown beside it. On release, both graphs show those times.
+- **The selection covers whole points or bars,** whichever was dragged over. So dragging over one day's bar zooms in on that day.
+- **A click without a drag does nothing,** nor does dragging back to where it started. Dragging past the edge stops at the edge.
+- **The shortest range is 10 minutes,** as there is one reading a minute. A smaller selection is widened to that.
+- **New readings don't move the graph during a drag.**
+
+#### Detail
+
+The detail depends on the length of the range, to keep the line below about 450 points:
+
+| Length, up to | One point per | One bar per |
+| --- | --- | --- |
+| 2 hours | 1 minute | 5 minutes |
+| 8 hours | 3 minutes | 15 minutes |
+| 36 hours | 5 minutes | hour |
+| 4 days | 15 minutes | 3 hours |
+| 8 days | 30 minutes | day |
+| 16 days | 1 hour | day |
+| 31 days | 2 hours | day |
+
+A range is widened to start and end on whole bars. Both graphs then cover exactly the same times, so the end of "Total cost so far" matches the bars added up.
+
+The four ranges in the dropdown keep the detail they have now. For small plugs, 5-minute bars stay coarse, as the plug counts whole Wh.
+
+#### Moving around
+
+These go in the row at the top, after the dropdowns:
+
+| Control | What it does |
+| --- | --- |
+| **Earlier** | Moves back by the length of the range. Disabled at the first reading. |
+| **Later** | Moves forward by the same, but never past now. Disabled there. |
+| **Back** | Undoes the last zoom or move, like in a web browser. |
+| **Reset** | Returns to the range in the dropdown, ending now. |
+
+- Back and Reset are disabled until there is something to undo. Choosing a range in the dropdown also resets.
+- The times shown are written out, for example "Thu 24 Dec 2026, 16:00 to 18:30".
+- Earlier from "Last 7 days" shows the 7 whole days before the first bar. Later from there returns to "Last 7 days".
+- Whole days move by whole days, so Later from yesterday shows today, including the part still to come.
+- Changing the plug, hiding plugs, or switching to cost keeps the times.
+
+#### Following now, or staying still
+
+The ranges in the dropdown end now and keep moving, as before. After a zoom or a move, the graphs stay on the chosen times. If those include now, new readings are still added until the end is reached.
+
+#### The figures at the top
+
+"Power now", "Today" and "This month" have nothing to do with times in the past. After a zoom or a move they change to:
+
+| Figure | Meaning |
+| --- | --- |
+| Average power | Over the time with readings |
+| Energy used | The bars added up. If recording stopped partway, use is spread over the gap (M6), also when the range starts or ends inside it. |
+| Cost | The same. Left out if there are no prices. |
+
+They are for the plugs chosen in the dropdown. Hidden plugs are still counted, as in the figures now. Reset brings the usual figures back.
+
+"Total cost so far" starts from zero at the beginning of the range.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/graph` | Loads any start and end, and chooses the detail. The dropdown's ranges become one case of that. |
+| `internal/chart` | Dragging: the shading, and reporting which slots were chosen. It still knows nothing about times. |
+| `internal/store` | When the first reading was, and the plug's count just after the range, for a gap at its end. |
+| `internal/ui` | The buttons, the steps for Back, the figures, and labels on the axis that suit any length. |
+
+The database and the recorder don't need to change.
+
+guie keeps sending mouse movement to the graph where a drag started, even outside it, so dragging needs nothing new there.
+
+#### Not included
+
+- Zooming with the mouse wheel or the keyboard.
+- Choosing exact dates and times in a form.
+- Ranges over 31 days, such as a whole year.
+- Two periods on one graph, such as this week and last week.
+- Remembering the zoom after a restart.
+- Exporting the range on screen. M11 exports whole periods.
+
+#### Done when
+
+- [ ] Dragging over a few hours in "Last 30 days" shows when a plug switched on, to within a few minutes.
+- [x] Zooming works from both graphs, in both directions, and several times in a row. Back undoes each step, and Reset returns to a graph that follows now.
+- [x] Earlier reaches the first reading, and Later returns to now.
+- [ ] For a whole day, the energy and cost figures match the bars, the end of "Total cost so far", and the Costs tab for yesterday.
+- [x] A zoomed graph doesn't move when new readings arrive.
+- [ ] Zooming and moving work for all plugs, Combined and a single plug, and across a change of daylight saving time.
+- [x] Each step loads in under a second with a year of readings (0.2s for a month of five plugs, with made-up readings).
+
+### M13: alerts
+
+**Status:** done. Tested with simulated plugs and made-up readings. Seeing a notification appear, and the checks with real plugs, are still to do.
+
+The recorder watches the readings and shows a Windows notification when a rule is met, also while the window is closed. Like all recording, that only works while the PC is on and awake, and someone is logged in.
+
+#### The rules
+
+| Rule | For example |
+| --- | --- |
+| Stays below ... W for ... | Fridge: below 10 W for 3 hours |
+| Stays above ... W for ... | Heater: above 500 W for 4 hours |
+| Finished: was above ... W, then below it for ... | Washing machine: above 10 W, then below for 5 minutes |
+| Can't be reached for ... | Any plug: 1 hour |
+
+- Each rule is for one plug, and a plug can have several. "Can't be reached" can also be set for all plugs at once.
+- There are no rules to begin with. The app can't know what is plugged in, so it doesn't guess.
+- A plug that was switched off reports 0 W, so "stays below" covers that. One that lost its own power can't be reached, so a freezer needs both rules. The form says so.
+
+#### Choosing the numbers
+
+The hard part is knowing what is normal: a fridge is near 0 W for part of every hour. So before saving, the form tries the rule on the last 7 days of readings and says what would have happened, for example:
+
+- "In the last 7 days this would have alerted 9 times, last on Thu 24 Dec at 14:10."
+- "It would not have alerted. The longest time below 10 W was 48 minutes."
+
+This uses the same code as the real thing. "Can't be reached" has no such check, as a gap in the readings can also mean that nothing was recording.
+
+#### When a rule is met
+
+- **Once each time:** a rule alerts once, and again only after its condition has ended and is met anew.
+- **Based on the one-minute averages,** so a short spike or dip within a minute doesn't matter. Alerts can be a minute or so late.
+- **A gap in the readings of over 10 minutes starts the count again,** as nobody knows what happened in between. Shorter gaps are ignored.
+- **After a restart** the recorder reads back enough history to go on where it was, and doesn't repeat alerts that were already given.
+- **A new or changed rule** alerts straight away if its condition is already met.
+- **Finished** needs at least 2 minutes above the limit first, so that pressing a button on the machine isn't a run.
+- **Can't be reached** only counts time that the recorder was running and the PC awake. It also covers plugs that weren't found since the recorder started. If no plug can be reached, there is one alert for all of them, as it's probably the network. If some stay away after the others are back, they are counted again and get their own alert.
+
+#### Notifications
+
+They use the same Windows feature as the tray icon, `Shell_NotifyIcon`, called directly, so no package is needed. Windows only shows a notification for a program that has an icon beside the clock, so M13 adds a plain one, with the app's name. A click on either opens the app. M16 makes the icon useful.
+
+- The plug's name is the title, and the text says what happened: "Below 10 W for 3 hours, since 11:20".
+- On Windows 11, they disappear by themselves after a moment, so **missed alerts are kept in the app**. Until they've been seen, the Plugs tab says how many are new.
+- They follow the Windows notification settings. If those are off, alerts still show in the app, and the Alerts tab says that they are off after an alert or **Send a test**. Windows doesn't say if they are off for this program only, or if Do not disturb is on.
+- Windows holds back notifications in the first hour after a new user's first login. They are then only in the app.
+- On macOS and Linux, alerts only show in the app for now. M17 adds a mark in the Mac's menu bar.
+
+#### The Alerts tab
+
+A new tab, between Costs and Data:
+
+- **Rules:** a list with the plug, the rule, and whether it's on. Buttons to add, change, switch off and delete.
+- **Recent alerts:** time, plug and text, newest first. The last 200 are kept.
+
+#### Storage
+
+Three tables in a new database version, 6: `alert_rule`, `alert`, and `alert_state` for the test and the last problem with notifications. Older versions of the app can't open the database after that. Rules are included in backups, and belong to a plug's MAC address, so they survive a change of name or address.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/alert` | Decides when a rule is met, from a series of minutes. Used for both live and past readings. No UI or Windows code. |
+| `internal/tray` | The icon and notifications on Windows. Does nothing on other systems. |
+| `internal/store` | Rules and alerts. |
+| `internal/recorder` | Passes on each saved minute, and shows alerts. |
+| `internal/ui` | The Alerts tab. |
+
+A failure to show a notification is logged, and must never stop recording.
+
+#### Not included
+
+- Email, phone notifications, sounds and quiet hours.
+- Rules on kWh or cost, such as a monthly budget.
+- Rules that learn what is normal by themselves.
+- Switching a plug off as a result.
+
+#### Done when
+
+- [x] Each kind of rule alerts once per occurrence, in tests with made-up readings, including gaps, restarts and a change of daylight saving time.
+- [x] The check against the last 7 days gives the same alerts as recording those days would have.
+- [ ] A real notification shows with the window closed, and a click opens the app. (Windows accepted it, and a simulated click opened the app. It wasn't seen, as notifications were switched off on the test PC.)
+- [ ] Unplugging a real plug alerts after the chosen time, and only once.
+- [x] With Windows notifications off, the alert still shows in the app.
+- [ ] A washing machine or similar gives one "Finished" per run, not one per pause.
+
+### M14: compare periods
+
+**Status:** done. Tested with made-up readings. It needs more history before it says much about the real ones, which start on 24 December 2026.
+
+#### On the Costs tab
+
+A second dropdown: No comparison (at the start), The period before, or Same time last year. The table then shows the change instead of the share:
+
+| Plug | Energy | Change | Cost | Change |
+| --- | --- | --- | --- | --- |
+| Heater | 41.200 kWh | +12.900 kWh (+46 %) | $9.80 | +$3.10 (+46 %) |
+| Fridge | 9.100 kWh | -0.300 kWh (-3 %) | $2.20 | -$0.10 (-4 %) |
+
+- Energy and cost both have a change, as they differ when prices or the time of use did. Each period uses its own prices.
+- All columns can be sorted, so the biggest increase is one click away.
+- The change in total is above the table, with both periods written out, such as "1 to 25 Dec until 16:20 against 1 to 25 Nov until 16:20".
+- A plug without readings before shows "New", and one without any now shows "No readings".
+- There is no percentage of 1000 or more, as that only says there was hardly any use before.
+- "Same time last year" is only in the list once readings go back a year. The same goes for "Year before" on the graphs.
+
+**An unfinished period is compared with the same part of the other one.** Otherwise, this month would always look cheap on the 5th:
+
+| Period | The period before | Same time last year |
+| --- | --- | --- |
+| Today | Yesterday, up to the same time | The same date, up to the same time |
+| Yesterday | The day before | The same date |
+| This month | Last month, up to the same day and time | The same month, up to the same day and time |
+| Last month | The month before | The same month |
+
+If the other month was shorter, it's used up to its end. A single 29 February is compared with the 28th.
+
+#### Missing readings
+
+They make a comparison wrong, for example if recording only started halfway through last month.
+
+- **What counts as recorded** is the time whose use is known. After a gap within one day, the plug's own count fills it in (M6), so nothing is missing. After a gap over midnight, the time from the start of the gap until midnight is missing.
+- **If more than a tenth of a plug's time is missing** in either period, its change has no percentage, and neither has the total. A new plug has the same effect on the total.
+- **The Costs tab names the plug with the least,** such as "Only partly recorded in 1 to 25 Nov until 16:20: Heater (12 days of 25 days) and 2 other plugs". The graphs just say that some use wasn't recorded.
+- The numbers themselves are not adjusted.
+
+#### On the Graphs tab
+
+A dropdown: No comparison, Day before, Week before, 4 weeks before, or Year before.
+
+- **The line graph** gets a second, grey line with the earlier period, shifted onto the same times.
+- **The bars** get a grey bar beside each one.
+- **The legend** says which times are which. Clicking the earlier period hides it.
+- **Hovering** shows both, with their own dates, and the change.
+- **The figures** at the top are for the times in the graphs, with the change, also if the graphs end now.
+- **It works for Combined and a single plug.** With All plugs there would be too many lines, so choosing a comparison switches to Combined, and choosing All plugs ends the comparison.
+- It follows zooming, moving, Reset, and the switch to cost. "Total cost so far" then shows which period is ahead.
+- If the graphs end now, the earlier period ends at the same time of day. So the last bars cover the same length of time.
+
+"4 weeks" and "Year" (52 weeks) are whole weeks, so weekends line up with weekends.
+
+**When daylight saving time changes,** the periods are still matched by the clock. An hour that only one of them has is empty in the other. The use in an hour that came twice is in the bar before, so the bars still add up to the total.
+
+The times of a zoomed graph moved from the top row to beside the title of the first graph, as there was no room left.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/graph` | `compare.go`: the matching earlier period, loading it, and how much of a period was recorded. |
+| `internal/chart` | `compare.go`: a second series beside the first instead of stacked. |
+| `internal/ui` | `compare.go` and `costs.go`: the dropdowns, columns and texts. |
+
+The database and the recorder don't change.
+
+#### Not included
+
+- Any two periods of choice. Moving through the graphs covers most of that.
+- More than two periods at once.
+- Working out how much of a change is due to prices, and how much to use.
+- Comparisons in the CSV export.
+- Noticing that a plug was moved to another appliance. It's compared with itself.
+
+#### Done when
+
+- [x] For each period, the compared numbers are those the Costs tab showed at that time.
+- [x] The end of a month is right, such as 31 March against February, and a leap year.
+- [x] A period that was only partly recorded says so.
+- [x] Both graphs show two weeks that line up by weekday and time, also after zooming, and across a change of daylight saving time.
+- [ ] With real readings, a plug that was used more this week stands out. Possible from 7 January 2027, with two full weeks.
+
+### M15: bill estimate
+
+**Status:** done. Tested with made-up readings. How good the estimate is with real ones shows after the first full bill.
+
+A new choice in the Costs tab's period dropdown, **This bill**, shows what the plugs cost since the bill started, and what that is heading for.
+
+#### What it needs to know
+
+On the Prices screen:
+
+- **Daily supply charge,** in dollars. It's part of a price list, so a change of price keeps the earlier one for earlier days. Empty means none.
+- **What a bill covers:** a calendar month (at the start), or 1, 2 or 3 months with the first day of any bill. This is the same for all price lists. A bill that would start on the 31st starts on the last day of a shorter month.
+
+Prices and the charge should be entered as they are on the bill, with or without tax. The app doesn't add any.
+
+#### What it shows
+
+> **$41.70 so far, about $65 by 31 Dec**
+>
+> Plugs: 56.800 kWh, $14.20 so far, about $31 in all. Supply charge: $27.50 so far, $34.10 in all.
+>
+> 1 to 25 Dec until 16:20, bill until 31 Dec. This only covers what is plugged into your Tapo plugs, so the real bill is higher.
+
+The table has the cost so far and the estimate for each plug. If use is missing, the tab names the plug with the least readings, as in M14.
+
+Estimates are in whole dollars, and called "about". More digits would suggest more than is known. An estimate is never less than the cost so far.
+
+**With a comparison** (M14), the table shows the changes instead, against just as many days of the bill before, or the same part of the bill a year earlier. The supply charge isn't compared.
+
+#### How it's estimated
+
+1. **Usual use:** the average for each plug and hour of the day over the last 28 days, separately for weekdays and weekends.
+2. **The rest of the bill:** that use for every minute still to come, at the price that applies then. This takes in different prices at night and weekends, and a season or new prices that start before the bill ends.
+3. **Added to** what was used so far. Supply charges are simply the number of days, today included.
+
+- **Only time that was recorded counts** in the average. An hour that was hardly ever recorded gets the average of the same hour on the other kind of day, or else of the whole day.
+- **It needs 7 full days with readings.** Before that, only "so far" is shown, with the reason.
+- **A new plug** gets the average since its first reading. With less than a day of readings it shows "Too new", and counts in the total with its cost so far.
+- **A plug that stopped** two days or more before the others isn't expected to use any more.
+- It can't know about a heat wave or a holiday. The estimate follows within days, as recent use changes the average.
+- Use that wasn't recorded is missing from "so far" too.
+
+The other periods, the graphs and the export stay as they are, without the supply charge.
+
+#### Checking it
+
+`graph.LoadBill` takes the time that counts as now, so it can estimate a bill in the past as if it were still that day. The tests do this with made-up readings: with steady use, the estimate on each of 24 days is within 0.4% of the final cost, across weekend prices, a new season and new prices.
+
+#### Storage
+
+A `supply_microdollars` for each price list, and a table `bill` with one row for when bills start, in database version 7. Older versions of the app can't open the database after that.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/price` | The supply charge, and `cycle.go`: when a bill starts and ends. |
+| `internal/graph` | `bill.go`: usual use, and the estimate. |
+| `internal/store` | The new fields. |
+| `internal/ui` | The new fields on the Prices screen, and `bill.go`: This bill on the Costs tab. |
+
+A 3-month bill of five plugs loads in half a second.
+
+#### Not included
+
+- The rest of the home, which no plug measures.
+- Discounts, solar feed-in, tiered prices, and tax worked out separately.
+- Budgets, and an alert when the estimate goes over one.
+- Bills that don't start on a fixed day of the month.
+
+#### Done when
+
+- [x] "So far" matches the Costs tab for a bill that is a calendar month.
+- [x] With steady use, the estimate on any day equals the final cost, also with weekend prices and a new season partway.
+- [x] Bills of 1, 2 and 3 months start and end on the right days, including those that start on the 31st.
+- [x] A change of supply charge partway through a bill is counted by day.
+- [x] With less than 7 days of readings there is no estimate, and the reason shows.
+- [ ] At the end of a real bill, the estimate from halfway through is compared with what was used, and noted here.
+
+### M16: tray icon
+
+**Status:** designed, not started. It builds on the plain icon from M13. If M16 comes first, it includes that icon.
+
+#### What it does
+
+- **Pointing at it** shows "412 W now, 3.2 kWh today. 5 of 5 plugs online."
+- **A click** opens the app. If its window is already open, that comes to the front instead of a second one.
+- **A right click** opens a menu:
+
+| Item | What it does |
+| --- | --- |
+| Open | The same as a click |
+| Each plug with its power, highest first | For reading only. At most 10. |
+| Stop recording | Stops until the app is opened or the next login, after asking |
+
+- **The icon itself** shows the state:
+
+| Icon | Meaning |
+| --- | --- |
+| Normal | Recording |
+| With a yellow mark | A problem: no plug can be reached, or saving fails. Pointing at it says what. |
+| With a red mark | There are alerts that haven't been seen |
+
+No icon means that nothing is recording, which is as useful to know.
+
+#### Where it runs
+
+In the recorder, as it's the program that is always running. The icon is therefore there while recording, with or without the window, and goes away when recording stops.
+
+- Windows hides new icons behind the arrow beside the clock, and a program can't change that. The app says once how to drag it out.
+- It's on by default. A checkbox on the Plugs tab, "Show an icon beside the clock", turns it off. Alerts then only add it for as long as their notification shows.
+- The icon runs on its own thread, with its own hidden window. A failure there is logged and must never affect recording.
+- When Explorer restarts, all icons are lost. Windows then tells every ordinary window, so the hidden one has to be of that kind, and the icon is added again.
+- The icon isn't registered with a fixed ID, as Windows ties that to the program's path, and it would stop working when the app is moved.
+
+The app's own window and `tapo.exe` also get the icon made for the Mac app, in place of the general one they have now.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/tray` | The tooltip, menu, clicks and marks, added to what M13 has. |
+| `internal/recorder` | Passes on the state each second. |
+| `internal/store` | The checkbox, in a new database version. |
+| `cmd/tapo` | Opening the app or bringing it to the front, and the icon of the program. |
+
+#### Not included
+
+- The power as a number in the icon. It's too small to read at that size.
+- A small window with graphs above the icon.
+- A menu bar icon on macOS, which is M17, or a tray icon on Linux.
+- Switching plugs on and off.
+
+#### Done when
+
+- [ ] The icon shows the same power and kWh as the Plugs tab, within a few seconds.
+- [ ] It opens the app, and brings an open or minimised window to the front.
+- [ ] It's there after a restart and login, without opening the app.
+- [ ] It comes back after Explorer restarts, and isn't left behind when recording stops.
+- [ ] The marks appear and go away with a problem and with alerts.
+- [ ] It's sharp at 100, 150 and 200 % display scaling.
+- [ ] A month of running doesn't use more and more memory.
+
+### M17: macOS menu bar
+
+**Status:** designed, not started. It needs a Mac to build and test, and M10 working there first.
+
+The Mac version of M16. It follows the menu bar app in the `lpw-drive` project (its M20), which uses the package [menuet](https://github.com/caseymrm/menuet). That one builds and passes a launch check on macOS, but its design notes say it hasn't been fully tried on a real Mac yet.
+
+#### What it shows
+
+An icon in the menu bar, with the power now beside it, such as "412 W". Unlike beside the Windows clock, there is room for text here. A click opens the menu:
+
+| Item | What it does |
+| --- | --- |
+| 412 W now, 3.2 kWh today | For reading only |
+| 5 of 5 plugs online | For reading only. With a problem, it says what is wrong instead. |
+| Each plug with its power, highest first | For reading only. At most 10. |
+| 2 new alerts | Opens the app. Only there if M13 is done and there are any. |
+| Open Tapo Energy Monitor | Opens the app, or brings its window to the front |
+| Show power in the menu bar | On or off, as space there can be short |
+| Stop recording | Stops until the app is opened or the next login, after asking |
+
+- **The icon** is black and transparent, and macOS colours it to suit a light or dark menu bar. So the marks from M16 can't be yellow and red: there is one mark, and the menu says what it's for.
+- **While the menu is open** it's updated when something changes.
+- **No keyboard shortcuts,** as menuet makes those work in every program.
+
+#### A separate small program
+
+Both menuet and the app's window need to run the main part of a Mac program, and only one can. So the menu bar gets its own program, as in `lpw-drive`. The recorder stays separate too, so a failure in the menu can't stop recording.
+
+- **It only reads the database,** where the recorder already saves the power now and any problem. It never contacts the plugs, and doesn't need the Tapo login.
+- **So it doesn't need permission for the local network.** In `lpw-drive`, a second program with its own identity had trouble getting that permission. Here only the app and its recorder need it, as in M10.
+- **It never upgrades the database.** If the version isn't the one it knows, it says to open the app.
+
+#### Starting and stopping
+
+- The recorder opens it, so it's there whenever something is recording, also after a login. There is no second login item to switch on, and menuet's own "start at login" is hidden.
+- It closes by itself when the recorder stops. If the recorder ended without being asked to, it stays and shows "Not recording" with the mark, until the app is opened.
+- Only one can run at a time, using a lock file.
+- The checkbox from M16 on the Plugs tab turns it on and off, here called "Show in the menu bar". menuet's Quit item closes it until the recorder next starts, and is named "Hide until next start", as recording goes on.
+
+#### Building it
+
+- It's a small app inside the main one, at `Contents/Library/LoginItems/Tapo Menu.app`, so there is still one thing to move to Applications. Its identifier is `com.github.kpfaulkner.tapo.menu`.
+- Its `Info.plist` sets `LSUIElement`, so there is no icon in the Dock, and needs macOS 13, the same as the app.
+- menuet needs cgo and Apple's compiler, so this program can only be built on a Mac. `make app` already is, and builds both. The small app is signed first, then the main one around it.
+- **Everything else still builds on any system without cgo.** The program's files are left out of other builds.
+- menuet's version is fixed, starting with v2.18.0 as in `lpw-drive`, as its authors say it still changes a lot. Its updates and "Move to Applications" question stay off.
+- The icon is drawn by a small Go program at normal and double size, with and without the mark, as the app's icon is too detailed at that size.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/traymenu` | What the text, menu and mark should be, from the recorder's state. Plain code, shared with M16 and tested on every system. |
+| `cmd/menubar` | Shows that with menuet, and handles clicks. Mac only, and as small as possible. |
+| `internal/recorder` | Opens the program when recording starts. |
+| `build/macos` | The second `Info.plist` and the menu bar icons. |
+| `Makefile` | `make app` builds and signs both. |
+
+Reading the database is done in the background, every few seconds. Building the menu only uses what was last read, as slow work there would freeze it.
+
+If M17 comes before M16, it includes `internal/traymenu` and the checkbox, with its new database version.
+
+#### Not included
+
+- Mac notifications for alerts. According to the notes in `lpw-drive`, they need a paid Apple developer account.
+- Graphs in the menu.
+- Switching plugs on and off.
+
+#### Done when
+
+Without a Mac:
+
+- [ ] The text, menu and mark are right in tests: recording, a problem, nothing recording, no plugs, more than 10 plugs, and new alerts.
+- [ ] Windows and Linux still build without cgo.
+
+On a Mac:
+
+- [ ] `make app` builds and signs both, and the main app keeps its network permission.
+- [ ] The menu shows the same power and kWh as the Plugs tab, within a few seconds.
+- [ ] The icon is clear in light and dark menu bars, and there is none in the Dock.
+- [ ] It opens the app, and brings an open window to the front.
+- [ ] After a restart and login it's there without opening the app, once.
+- [ ] It goes away with Stop recording, and shows "Not recording" if the recorder is ended from Activity Monitor.
+- [ ] macOS never asks for network permission for it.
+
+### M18: build with GitHub Actions
+
+**Status:** designed, not started. It doesn't depend on M13 to M17.
+
+#### What runs when
+
+| Event | Tests | Windows build | macOS build | Release |
+| --- | --- | --- | --- | --- |
+| Push to `main` | On Windows | Yes | No | No |
+| A tag starting with `v`, such as `v1.2.0` | On Windows and macOS | Yes | Yes | Yes, with both |
+| Started by hand on the Actions page | On Windows | Yes | No | No |
+
+- Pushes to other branches and pull requests run nothing.
+- **A macOS runner is only ever used for a tag.** The jobs check for that themselves, so starting a build by hand can't use one by mistake.
+- To make a release: `git tag v1.2.0`, then `git push origin v1.2.0`.
+
+#### Cost
+
+The repository is private, so minutes count. GitHub's prices in December 2026, per minute, with each job rounded up to a whole minute:
+
+| Runner | Price |
+| --- | --- |
+| Linux | $0.006 |
+| Windows | $0.010 |
+| macOS | $0.062 |
+
+A free account includes $12 a month, which is about 190 minutes of macOS if used for nothing else. To keep it low:
+
+- The macOS job starts only after the Windows tests and build have passed, so a simple mistake doesn't cost macOS minutes.
+- There is one macOS job, which tests, builds and packs. Separate jobs would each be set up and rounded up.
+- It's stopped after 20 minutes if it hangs.
+- The Windows programs are built on Linux, which is cheaper and works as they don't need cgo. Only the tests need Windows.
+- A newer push to `main` cancels an older build that is still running. Tags are never cancelled.
+- Files from builds of `main` are deleted after 7 days, as storage is limited too.
+
+Prices are on [GitHub's page](https://docs.github.com/en/billing/reference/actions-runner-pricing).
+
+#### What it makes
+
+| File | Contents |
+| --- | --- |
+| `tapo-v1.2.0-windows-amd64.zip` | `tapo.exe` and `tapoprobe.exe` |
+| `tapo-v1.2.0-macos-arm64.zip` | `Tapo Energy Monitor.app`, for Apple Silicon |
+
+- For a tag, both are added to a GitHub release with notes made from the commits. If either build fails, there is no release.
+- For `main`, the Windows file can be downloaded from the build's page, with the commit in its name.
+- The app is packed with `ditto`, which keeps what its signature needs. The signature is checked after unpacking.
+- **The version** is the tag. It's put into the programs, shown at the bottom of the Plugs tab and written to `recorder.log`, and set in the Mac app's `Info.plist`. Other builds show the commit.
+
+#### Opening a downloaded build
+
+Neither is signed with a paid certificate, so both systems warn about them:
+
+- **Windows** may show "Windows protected your PC". More info, then Run anyway, opens it.
+- **macOS** blocks it the first time. It can be allowed in System Settings, under Privacy & Security. Each new version may also need the local network permission again, as described in M10.
+
+Signing for real needs a paid Apple account and a Windows certificate. Until then, no secrets are stored on GitHub.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `.github/workflows/build.yml` | Jobs for the Windows tests, the Windows build, macOS, and the release. |
+| `Makefile` | Takes a version, and packs the files. |
+| `cmd/tapo` | Knows its version. |
+
+Only the release job may write to the repository. The Go version comes from `go.mod`.
+
+#### Not included
+
+- Linux and Intel Mac builds. `make` still makes them.
+- Updating the app by itself.
+- An installer.
+
+#### Done when
+
+- [ ] A push to `main` tests and builds Windows, and starts no macOS job.
+- [ ] Starting a build by hand starts no macOS job.
+- [ ] A tag makes a release with both files.
+- [ ] With a failing test, a tag starts no macOS job and makes no release.
+- [ ] The Windows file from a release runs on this PC and shows the right version.
+- [ ] The Mac file opens on a real Mac and finds the plugs.
+- [ ] The cost of one release is noted here.

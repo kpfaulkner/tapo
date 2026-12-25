@@ -7,15 +7,18 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"time"
 
+	"github.com/kpfaulkner/tapo/internal/backup"
 	"github.com/kpfaulkner/tapo/internal/creds"
 	"github.com/kpfaulkner/tapo/internal/monitor"
 	"github.com/kpfaulkner/tapo/internal/plug"
 	"github.com/kpfaulkner/tapo/internal/recorder"
 	"github.com/kpfaulkner/tapo/internal/sim"
+	"github.com/kpfaulkner/tapo/internal/tray"
 )
 
 // How long to wait for plugs to answer discovery.
@@ -47,9 +50,18 @@ func runRecorder(ctx context.Context, s settings) error {
 	logger.Print("recorder started")
 
 	c := recorder.Config{DB: db, Interval: s.interval, Log: logger}
+	if tray.Supported {
+		icon := tray.New(s.title(), func() { go openWindow(s, logger) },
+			func(err error) { logger.Print(err) })
+		defer icon.Close()
+		c.Notify = icon.Notify
+	}
 	if s.simulate {
 		c.Fixed = sim.Targets()
 	} else {
+		c.Backup = func(ctx context.Context, folder string) (string, error) {
+			return backup.Make(ctx, db, s.db, folder, time.Now())
+		}
 		account, err := creds.Load()
 		if err != nil {
 			logger.Print(err)
@@ -68,6 +80,22 @@ func runRecorder(ctx context.Context, s settings) error {
 	}
 	logger.Print("recorder stopped")
 	return nil
+}
+
+// openWindow shows the app, which may already be open.
+func openWindow(s settings, logger *log.Logger) {
+	if tray.ShowWindow(s.title()) {
+		return
+	}
+	program, err := os.Executable()
+	if err == nil {
+		command := exec.Command(program, s.args()...)
+		if err = command.Start(); err == nil {
+			_ = command.Wait() // it reports its own problems
+			return
+		}
+	}
+	logger.Print("open the app: ", err)
 }
 
 // findPlugs returns the energy plugs that answer discovery.

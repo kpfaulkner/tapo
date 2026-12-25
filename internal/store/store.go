@@ -82,6 +82,47 @@ CREATE TABLE new_price (
 INSERT INTO new_price SELECT list_id, '01-01', weekend, start_minute, microdollars FROM price;
 DROP TABLE price;
 ALTER TABLE new_price RENAME TO price;
+`, `
+CREATE TABLE backup ( -- always one row
+	enabled       INTEGER NOT NULL,
+	folder        TEXT NOT NULL,    -- empty for the usual one
+	requested     INTEGER NOT NULL,
+	last_at       INTEGER NOT NULL, -- Unix seconds, or 0 for never
+	problem       TEXT NOT NULL,
+	failing_since INTEGER NOT NULL  -- Unix seconds, or 0 if the last one worked
+);
+INSERT INTO backup VALUES (1, '', 0, 0, '', 0);
+`, `
+CREATE TABLE alert_rule (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT, -- never used again, as alerts refer to it
+	mac         TEXT NOT NULL,    -- empty for all plugs
+	kind        INTEGER NOT NULL,
+	limit_mw    INTEGER NOT NULL,
+	for_seconds INTEGER NOT NULL,
+	enabled     INTEGER NOT NULL
+);
+CREATE TABLE alert (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	rule_id INTEGER NOT NULL, -- which may be gone, or 0 for one about all plugs
+	mac     TEXT NOT NULL,    -- empty for all plugs
+	at      INTEGER NOT NULL, -- Unix seconds
+	title   TEXT NOT NULL,
+	text    TEXT NOT NULL,
+	seen    INTEGER NOT NULL
+);
+CREATE INDEX alert_by_rule ON alert (rule_id, mac, at);
+CREATE TABLE alert_state ( -- always one row
+	test    INTEGER NOT NULL, -- 1 if a test notification is wanted
+	problem TEXT NOT NULL     -- with the last notification
+);
+INSERT INTO alert_state VALUES (0, '');
+`, `
+ALTER TABLE price_list ADD COLUMN supply_microdollars INTEGER NOT NULL DEFAULT 0; -- per day
+CREATE TABLE bill ( -- always one row
+	starts_on TEXT NOT NULL,   -- the first day of any bill, or empty for calendar months
+	months    INTEGER NOT NULL -- that each covers, or 0 for calendar months
+);
+INSERT INTO bill VALUES ('', 0);
 `}
 
 // Device identifies a plug. The MAC address is what ties readings to it, as its
@@ -142,17 +183,25 @@ func Open(path string) (*Store, error) {
 // dsn turns an absolute path into a URI, so that characters such as ? and # in
 // it are not taken for options.
 func dsn(path string) string {
-	p := filepath.ToSlash(path)
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p // C:/dir becomes /C:/dir
-	}
-	u := url.URL{Scheme: "file", Path: p, RawQuery: url.Values{
+	return fileURI(path, url.Values{
 		// WAL lets the app read while the recorder writes. With it, NORMAL is safe
 		// and avoids waiting for the disk at every write.
 		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(NORMAL)", "foreign_keys(1)"},
 		"_txlock": {"immediate"},
-	}.Encode()}
+	}.Encode())
+}
+
+func fileURI(path, query string) string {
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p // C:/dir becomes /C:/dir
+	}
+	u := url.URL{Scheme: "file", Path: p, RawQuery: query}
 	return u.String()
+}
+
+func errNewer(version int) error {
+	return fmt.Errorf("it was made by a newer version of the app (database version %d, want %d)", version, len(migrations))
 }
 
 func migrate(db *sql.DB) error {
@@ -166,8 +215,7 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	if version > len(migrations) {
-		return fmt.Errorf("it was made by a newer version of the app (database version %d, want %d)",
-			version, len(migrations))
+		return errNewer(version)
 	}
 	for _, m := range migrations[version:] {
 		if _, err := tx.Exec(m); err != nil {
@@ -304,12 +352,17 @@ type Total struct {
 
 // Totals calls fn with the daily totals recorded for a plug between two times,
 // oldest first. It starts with the last total before from, if there is one, so
-// that the first increase can be worked out.
+// that the first increase can be worked out. In the same way, it ends with the
+// first total that is not before to.
 func (s *Store) Totals(ctx context.Context, mac string, from, to time.Time, fn func(Total)) error {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT minute, today_wh
 		FROM device CROSS JOIN reading ON reading.device_id = device.id
-		WHERE mac = ?1 AND today_wh IS NOT NULL AND minute < ?3
+		WHERE mac = ?1 AND today_wh IS NOT NULL
+			AND minute <= coalesce((
+				SELECT minute FROM reading AS later
+				WHERE later.device_id = device.id AND later.minute >= ?3 AND later.today_wh IS NOT NULL
+				ORDER BY later.minute LIMIT 1), ?3)
 			AND minute >= coalesce((
 				SELECT minute FROM reading AS earlier
 				WHERE earlier.device_id = device.id AND earlier.minute < ?2 AND earlier.today_wh IS NOT NULL
@@ -329,6 +382,18 @@ func (s *Store) Totals(ctx context.Context, mac string, from, to time.Time, fn f
 		fn(t)
 	}
 	return rows.Err()
+}
+
+// First returns the time of the first reading of any plug, or zero if there are
+// none.
+func (s *Store) First(ctx context.Context) (time.Time, error) {
+	var minute sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT min((SELECT min(minute) FROM reading WHERE device_id = device.id)) FROM device`).Scan(&minute)
+	if err != nil || !minute.Valid {
+		return time.Time{}, err
+	}
+	return time.Unix(minute.Int64, 0), nil
 }
 
 // MonthTotal returns the plug's own count of the energy it used in a month, in
