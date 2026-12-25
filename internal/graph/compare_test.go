@@ -169,6 +169,7 @@ func TestLoadBefore(t *testing.T) {
 	record(t, s, "a", at(-6, 0, 0), now.Add(time.Minute), 1, power)
 	for name, v := range map[string]View{
 		"hour": {Range: LastHour}, "day": {Range: LastDay}, "week": {Range: LastWeek},
+		"today": {Range: WholeToday}, "yesterday": {Range: WholeYesterday},
 		"zoomed":            View{}.Zoom(at(22, 10, 0), at(22, 14, 0)),
 		"today, unfinished": {From: at(24, 0, 0), To: at(25, 0, 0)},
 	} {

@@ -25,13 +25,17 @@ type Source interface {
 	Cycle(ctx context.Context) (price.Cycle, error)
 }
 
-// Range is a period that ends now.
+// Range is a period that moves along with the time. Most end now, but WholeToday and
+// WholeYesterday are whole days, from midnight to midnight. Today's includes the time to
+// come.
 type Range int
 
-// The ranges, shortest first.
+// The ranges, in the order in which they are offered.
 const (
 	LastHour Range = iota
 	LastDay
+	WholeToday
+	WholeYesterday
 	LastWeek
 	LastMonth
 )
@@ -44,10 +48,12 @@ var ranges = []struct {
 	length        time.Duration
 	step, barStep time.Duration
 }{
-	LastHour:  {"Last hour", time.Hour, time.Minute, 5 * time.Minute},
-	LastDay:   {"Last 24 hours", day, 5 * time.Minute, time.Hour},
-	LastWeek:  {"Last 7 days", 7 * day, 30 * time.Minute, day},
-	LastMonth: {"Last 30 days", 30 * day, 2 * time.Hour, day},
+	LastHour:       {"Last hour", time.Hour, time.Minute, 5 * time.Minute},
+	LastDay:        {"Last 24 hours", day, 5 * time.Minute, time.Hour},
+	WholeToday:     {"Today", day, 5 * time.Minute, time.Hour},
+	WholeYesterday: {"Yesterday", day, 5 * time.Minute, time.Hour},
+	LastWeek:       {"Last 7 days", 7 * day, 30 * time.Minute, day},
+	LastMonth:      {"Last 30 days", 30 * day, 2 * time.Hour, day},
 }
 
 // RangeNames returns the name of each range, indexed by Range.
@@ -81,7 +87,7 @@ type Series struct {
 	CaughtUp, Estimated []Point
 	// CostSoFar has the same periods as Power. Each is the cost in dollars from
 	// the start of the first period to the end of that one. It is OK from the first
-	// known use onwards, also while there are no readings, and never without prices.
+	// known use until now, also while there are no readings, and never without prices.
 	CostSoFar []Point
 	// Known is for how long the use in the bars was recorded, and Complete whether
 	// that is nearly all of it.
@@ -225,7 +231,7 @@ func loadUsage(ctx context.Context, src Source, book price.Book, end time.Time, 
 	for i := 1; i < len(s.CostSoFar); i++ {
 		before := s.CostSoFar[i-1]
 		s.CostSoFar[i].Value += before.Value
-		s.CostSoFar[i].OK = s.CostSoFar[i].OK || before.OK
+		s.CostSoFar[i].OK = s.CostSoFar[i].OK || before.OK && !s.CostSoFar[i].Start.After(end)
 	}
 	return err
 }

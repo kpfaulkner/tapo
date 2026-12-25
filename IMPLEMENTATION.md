@@ -551,13 +551,14 @@ This is more exact than adding up power readings, and it includes energy that wa
 
 A `View` says which times the graphs show:
 
-- **Live:** one of the `Range` values (last hour, 24 hours, 7 days or 30 days). It ends now and moves along.
+- **Live:** one of the `Range` values, which move along with the time. Last hour, 24 hours, 7 days and 30 days end now. `WholeToday` and `WholeYesterday` go from midnight to midnight, so Today has empty points for the time to come. `View.fixed` works out their times.
 - **Fixed:** exact `From` and `To` times, after zooming or moving.
 
 | Method | Purpose |
 |---|---|
 | `View.Zoom` | A view of the times dragged over, widened to whole bars. At least 10 minutes |
 | `View.Earlier`, `View.Later` | The same length just before or after |
+| `View.WholeDay`, `View.ShowsNow` | Whether it is Today or Yesterday, and whether it is a `Range` that includes now, for the figures at the top |
 | `View.HasEarlier`, `View.HasLater` | Whether those buttons make sense |
 | `View.layout` | The empty points and bars to fill |
 
@@ -566,7 +567,7 @@ How long each point of the line and each bar is depends on the length:
 | Live range | Point | Bar |
 |---|---|---|
 | Last hour | 1 minute | 5 minutes |
-| Last 24 hours | 5 minutes | 1 hour |
+| Last 24 hours, Today, Yesterday | 5 minutes | 1 hour |
 | Last 7 days | 30 minutes | 1 day |
 | Last 30 days | 2 hours | 1 day |
 
@@ -1013,7 +1014,7 @@ macOS runners cost much more, so that job only runs for a tag, and after everyth
 
 **Add a kind of alert rule.** Add a `Kind` with a new number, handle it in `Checker.Add`, `Rule.Describe` and `Rule.Text`, and add it to `ruleKinds` in `internal/ui/rule.go`.
 
-**Add a range to the graphs.** Add a `Range` and its entry in `ranges` in `internal/graph/graph.go`. The dropdown follows by itself.
+**Add a range to the graphs.** Add a `Range` and its entry in `ranges` in `internal/graph/graph.go`. The dropdown follows by itself. If it doesn't end now, also change `View.fixed`, `View.WholeDay` and `View.ShowsNow`.
 
 **Add a tab.** Make a struct with `Widget`, and `SetActive` if it loads data. Add it in `NewWindow`. Note that `OnChange` there uses the tabs' numbers.
 

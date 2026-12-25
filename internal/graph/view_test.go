@@ -171,3 +171,91 @@ func TestLoadFixedTimes(t *testing.T) {
 		t.Errorf("the Costs tab has %v kWh, error %v", costs.KWh, err)
 	}
 }
+
+func TestTodayAndYesterday(t *testing.T) {
+	now := at(24, 16, 47)
+	today, yesterday := View{Range: WholeToday}, View{Range: WholeYesterday}
+	if today.HasLater(now) || today.Later(now) != today || !today.ShowsNow() {
+		t.Error("there is something after today")
+	}
+	if !yesterday.HasLater(now) || yesterday.ShowsNow() {
+		t.Error("there is nothing after yesterday")
+	}
+	if yesterday.HasEarlier(at(23, 0, 0), now) || !yesterday.HasEarlier(at(22, 23, 59), now) {
+		t.Error("wrong limit for yesterday")
+	}
+
+	v := today.Earlier(now)
+	wantView(t, "before today", v, at(23, 0, 0), at(24, 0, 0))
+	wantView(t, "two before today", v.Earlier(now), at(22, 0, 0), at(23, 0, 0))
+	if v.Later(now) != today || v.Earlier(now).Later(now) != v {
+		t.Errorf("there and back: %+v", v.Later(now))
+	}
+
+	v = yesterday.Later(now)
+	wantView(t, "after yesterday", v, at(24, 0, 0), at(25, 0, 0))
+	if v.HasLater(now) || v.Later(now) != v || v.Earlier(now) != yesterday {
+		t.Errorf("after yesterday: %+v, and before that %+v", v, v.Earlier(now))
+	}
+	wantView(t, "the next day", v.Later(at(25, 0, 0)), at(25, 0, 0), at(26, 0, 0))
+	v = yesterday.Earlier(now)
+	wantView(t, "before yesterday", v, at(22, 0, 0), at(23, 0, 0))
+	if v.Later(now) != yesterday {
+		t.Errorf("not yesterday again: %+v", v.Later(now))
+	}
+
+	// They move along at midnight.
+	for _, tt := range []struct {
+		view       View
+		now, start time.Time
+	}{
+		{today, at(24, 23, 59), at(24, 0, 0)}, {today, at(25, 0, 0), at(25, 0, 0)},
+		{yesterday, at(24, 23, 59), at(23, 0, 0)}, {yesterday, at(25, 0, 0), at(24, 0, 0)},
+	} {
+		points, _, end := tt.view.layout(tt.now)
+		if !points[0].Start.Equal(tt.start) || end.After(tt.now) {
+			t.Errorf("at %v: %v until %v, want %v", tt.now, points[0].Start, end, tt.start)
+		}
+	}
+
+	// Days on which the clocks change.
+	sydney, err := time.LoadLocation("Australia/Sydney")
+	if err != nil {
+		t.Skip(err)
+	}
+	for day, hours := range map[time.Time]int{time.Date(2026, 4, 5, 9, 0, 0, 0, sydney): 25, time.Date(2026, 10, 4, 9, 0, 0, 0, sydney): 23} {
+		for _, v := range []struct {
+			view View
+			now  time.Time
+		}{{today, day}, {yesterday, day.AddDate(0, 0, 1)}} {
+			if points, bars, _ := v.view.layout(v.now); len(bars) != hours || len(points) != 12*hours || bars[0].Start.Hour() != 0 {
+				t.Errorf("%v: %d bars and %d points", day, len(bars), len(points))
+			}
+		}
+	}
+}
+
+// Nothing is drawn for the rest of the day.
+func TestTodayEndsNow(t *testing.T) {
+	s := openStore(t)
+	now := at(24, 10, 1)
+	record(t, s, "a", at(23, 12, 0), now, 1, func(time.Time) int { return 60 })
+	flat := price.List{StartsOn: "2026-01-01", Seasons: []price.Season{{StartsOn: "01-01", Weekday: price.Table{{Price: 1_000_000}}}}}
+	if err := s.SavePrices(t.Context(), flat, ""); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Load(t.Context(), s, View{Range: WholeToday}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, points := range map[string][]Point{"power": d.Plugs[0].Power, "energy": d.Plugs[0].Energy, "cost so far": d.Plugs[0].CostSoFar} {
+		for _, p := range points {
+			if p.OK != p.Start.Before(now) {
+				t.Errorf("%s at %v: %+v", name, p.Start, p)
+			}
+		}
+	}
+	if kWh := sumOf(d.Plugs[0].Energy); math.Abs(kWh-0.6) > 0.002 {
+		t.Errorf("%v kWh since midnight", kWh)
+	}
+}

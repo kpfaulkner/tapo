@@ -38,6 +38,7 @@ M17. macOS menu bar. The same as M16 for a Mac: power now in the menu bar, with 
 M18 (done). Build with GitHub Actions. Windows on every push to main, macOS only when a tag is created, to limit the cost.
 M19 (done). In Windows (unsure about MacOS) there is no icon for the application (in the task bar)
 M20 (done). When app loads it checks the database and any timeframes where data is missing for a tapo device, it queries the device for historical information (hour by hour). I want to be able to use this to catch missing data when application is not running. 
+M21 (done). In the time dropdown of the graphs, add "Today" and "Yesterday", from 00:00 to 23:59 of those days.
 
 ## Milestone designs
 
@@ -1673,3 +1674,53 @@ A row in `hour_use` with 0 says that the plug was asked and gave 0. Only hours t
 - [ ] A plug that was unreachable for an hour while recording went on is filled in too.
 - [x] Days on which the clocks change are right. (Checked in tests. When they go back, the plug counts the two hours with the same name as one, so each gets half.)
 - [x] A plug that refuses the request, or has the wrong time, changes nothing else.
+
+### M21: today and yesterday in the graphs
+
+**Status:** done. Tested with made-up readings, and looked at with a copy of the real ones.
+
+The dropdown for the time gets two calendar days, beside the ranges that end now:
+
+Last hour, Last 24 hours, **Today**, **Yesterday**, Last 7 days, Last 30 days
+
+It still starts with Last 24 hours.
+
+#### What they show
+
+- **The whole day,** from 00:00 until the next 00:00. The rest of today stays empty, so the time of day is always at the same place.
+- **The same detail as the last 24 hours:** a point every 5 minutes and a bar for each hour.
+- **The date** is beside the title of the first graph.
+- **They move along at midnight.** If the app is left open on Today, it shows the new day from then on.
+- "Total cost so far" starts from zero at midnight and stops at now. In a day that was reached with Later, it used to go on as a flat line until midnight, which is corrected too.
+- When the clocks change, the day has 23 or 25 bars.
+
+#### The figures at the top
+
+| Range | Figures |
+| --- | --- |
+| Today | Power now, Today, This month, as for the ranges that end now |
+| Yesterday | Average power, Energy used and Cost of that day, as after a zoom |
+
+#### Moving and comparing
+
+- **Earlier** from Today shows yesterday, and from Yesterday the day before.
+- **Later** from Yesterday shows today. From Today it is disabled.
+- **Reset** returns to the day in the dropdown.
+- **A comparison** of Today with an earlier day stops at the same time of day, as in M14. Yesterday is compared as a whole.
+
+#### Structure
+
+Only `internal/graph` (`graph.go` and `view.go`) and the Graphs tab change. The Costs tab has had these two periods since M6, and nothing new is stored.
+
+#### Not included
+
+- This month and last month as calendar months. The Costs tab has those.
+- Remembering the choice after a restart.
+
+#### Done when
+
+- [x] Today and Yesterday cover those days from midnight to midnight, also when the clocks change.
+- [x] Nothing is drawn for the part of today that is still to come.
+- [x] Earlier, Later, Reset and comparisons work from both.
+- [x] They change to the new day at midnight. (Checked in tests with made-up times.)
+- [x] The energy and cost of both days match the Costs tab, with a copy of the real readings.

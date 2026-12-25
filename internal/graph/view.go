@@ -2,7 +2,8 @@ package graph
 
 import "time"
 
-// View is what the graphs cover: a Range, which ends now, or fixed times.
+// View is what the graphs cover: a Range, which moves along with the time, or fixed
+// times.
 type View struct {
 	Range Range // also where a view with fixed times came from
 	// From and To are at the edges of bars. They are zero for the Range.
@@ -11,8 +12,28 @@ type View struct {
 	zoomed bool // not just moved, so its length is not that of the Range
 }
 
-// Live reports whether the view ends now and moves along with it.
+// Live reports whether the view is a Range, and so moves along with the time.
 func (v View) Live() bool { return v.From.IsZero() }
+
+// WholeDay reports whether the view is WholeToday or WholeYesterday.
+func (v View) WholeDay() bool {
+	return v.Live() && (v.Range == WholeToday || v.Range == WholeYesterday)
+}
+
+// ShowsNow reports whether the view is a Range that includes now.
+func (v View) ShowsNow() bool { return v.Live() && v.Range != WholeYesterday }
+
+// fixed returns a WholeDay with the times it has now, and other views as they are.
+func (v View) fixed(now time.Time) View {
+	if v.WholeDay() {
+		v.From = alignDown(now, day)
+		if v.Range == WholeYesterday {
+			v.From = v.From.AddDate(0, 0, -1)
+		}
+		v.To = Next(v.From, day)
+	}
+	return v
+}
 
 // detail is how long each point and bar is.
 type detail struct{ step, barStep time.Duration }
@@ -50,6 +71,7 @@ func (v View) detail() detail {
 // layout returns the empty points and bars, and until when there can be readings.
 func (v View) layout(now time.Time) (points, bars []Point, end time.Time) {
 	d := v.detail()
+	v = v.fixed(now)
 	if v.Live() {
 		length := ranges[v.Range].length
 		return periods(now, d.step, int(length/d.step)), periods(now, d.barStep, int(length/d.barStep)), now
@@ -89,6 +111,7 @@ func alignDown(t time.Time, step time.Duration) time.Time {
 
 // bounds returns when the bars start and end.
 func (v View) bounds(now time.Time) (from, to time.Time) {
+	v = v.fixed(now)
 	if !v.Live() {
 		return v.From, v.To
 	}
@@ -113,15 +136,25 @@ func shift(t, from, to time.Time, n int) time.Time {
 // Earlier returns the view of the same length just before this one.
 func (v View) Earlier(now time.Time) View {
 	from, to := v.bounds(now)
-	return View{Range: v.Range, From: shift(from, from, to, -1), To: from, zoomed: v.zoomed}
+	return View{Range: v.Range, From: shift(from, from, to, -1), To: from, zoomed: v.zoomed}.settle(now)
+}
+
+// settle turns a view that was moved to where its Range is into that Range.
+func (v View) settle(now time.Time) View {
+	r := View{Range: v.Range}
+	if f := r.fixed(now); !v.zoomed && r.WholeDay() && f.From.Equal(v.From) && f.To.Equal(v.To) {
+		return r
+	}
+	return v
 }
 
 // Later returns the view of the same length just after this one, but not past
 // now. There, a Range that was only moved is live again.
 func (v View) Later(now time.Time) View {
-	if v.Live() {
+	if v.ShowsNow() {
 		return v
 	}
+	v = v.fixed(now)
 	step := v.detail().barStep
 	if wholeDays(v.From, v.To) {
 		step = day // after yesterday comes today, not the last 24 hours
@@ -129,12 +162,12 @@ func (v View) Later(now time.Time) View {
 	end := Next(alignDown(now, step), step)
 	to := shift(v.To, v.From, v.To, 1)
 	if to.Before(end) {
-		return View{Range: v.Range, From: v.To, To: to, zoomed: v.zoomed}
+		return View{Range: v.Range, From: v.To, To: to, zoomed: v.zoomed}.settle(now)
 	}
-	if !v.zoomed {
+	if !v.zoomed && v.Range != WholeYesterday {
 		return View{Range: v.Range}
 	}
-	return View{Range: v.Range, From: shift(end, v.From, v.To, -1), To: end, zoomed: true}
+	return View{Range: v.Range, From: shift(end, v.From, v.To, -1), To: end, zoomed: v.zoomed}
 }
 
 // HasEarlier reports whether there are readings before the view. first is the
@@ -145,7 +178,9 @@ func (v View) HasEarlier(first, now time.Time) bool {
 }
 
 // HasLater reports whether the view ends before now.
-func (v View) HasLater(now time.Time) bool { return !v.Live() && !v.To.After(now) }
+func (v View) HasLater(now time.Time) bool {
+	return !v.ShowsNow() && !v.fixed(now).To.After(now)
+}
 
 // minZoom is the shortest view, as there is one reading a minute.
 const minZoom = 10 * time.Minute

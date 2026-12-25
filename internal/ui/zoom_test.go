@@ -94,6 +94,19 @@ func TestZoomAndMove(t *testing.T) {
 	click(t, h, "Later")
 	wantTexts(t, h, "Power now")
 	enabled(true, false, true, false)
+
+	choose(t, h, "Last 24 hours", "Today") // the dropdown was made before the test chose 7 days
+	wantTexts(t, h, "Power now", now.Format("Mon 2 Jan 2006"))
+	enabled(true, false, false, false)
+	choose(t, h, "Today", "Yesterday")
+	wantTexts(t, h, "Average power", "1.440 kWh", yesterday.Format("Mon 2 Jan 2006"))
+	enabled(true, true, false, false)
+	inside(t, h, 1100)
+	click(t, h, "Later")
+	wantTexts(t, h, now.Format("Mon 2 Jan 2006"))
+	enabled(true, false, true, true)
+	click(t, h, "Earlier")
+	enabled(true, true, true, false)
 }
 
 func TestFormatTimes(t *testing.T) {

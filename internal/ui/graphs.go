@@ -69,7 +69,7 @@ type Graphs struct {
 	plugs                *ui.DropdownCombo
 	problem              *ui.Label
 	figures              [3]figure
-	times                *ui.Label // what the graphs cover, if they don't end now
+	times                *ui.Label // what the graphs cover, unless they end now
 	powerChart, barChart *chart.Chart
 	legend               *chart.Legend
 	powerTitle, barTitle *graphTitle
@@ -269,7 +269,7 @@ func (g *Graphs) zoomOnDrag(c *chart.Chart, slots func() ([]graph.Point, time.Du
 }
 
 func (g *Graphs) updateFigures() {
-	if !g.shown.Live() || g.compares() {
+	if !g.shown.ShowsNow() || g.compares() {
 		g.sumFigures()
 		return
 	}
@@ -532,6 +532,8 @@ func (g *Graphs) draw() {
 	times := ""
 	if !g.shown.Live() && !g.compares() { // otherwise it's in the legend
 		times = formatTimes(g.shown.From, g.shown.To)
+	} else if g.shown.WholeDay() && !g.compares() {
+		times = formatTimes(g.data.From, graph.Next(g.data.From, 24*time.Hour))
 	}
 	g.times.SetText(times)
 	g.powerTitle.show(lineShows)

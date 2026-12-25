@@ -75,10 +75,12 @@ func TestPeriods(t *testing.T) {
 		firstPoint, lastPt time.Time
 		firstBar, lastBar  time.Time
 	}{
-		LastHour:  {60, 12, at(24, 15, 48), at(24, 16, 47), at(24, 15, 50), at(24, 16, 45)},
-		LastDay:   {288, 24, at(23, 16, 50), at(24, 16, 45), at(23, 17, 0), at(24, 16, 0)},
-		LastWeek:  {336, 7, at(17, 17, 0), at(24, 16, 30), at(18, 0, 0), at(24, 0, 0)},
-		LastMonth: {360, 30, at(-6, 18, 0), at(24, 16, 0), at(-5, 0, 0), at(24, 0, 0)},
+		LastHour:       {60, 12, at(24, 15, 48), at(24, 16, 47), at(24, 15, 50), at(24, 16, 45)},
+		LastDay:        {288, 24, at(23, 16, 50), at(24, 16, 45), at(23, 17, 0), at(24, 16, 0)},
+		WholeToday:     {288, 24, at(24, 0, 0), at(24, 23, 55), at(24, 0, 0), at(24, 23, 0)},
+		WholeYesterday: {288, 24, at(23, 0, 0), at(23, 23, 55), at(23, 0, 0), at(23, 23, 0)},
+		LastWeek:       {336, 7, at(17, 17, 0), at(24, 16, 30), at(18, 0, 0), at(24, 0, 0)},
+		LastMonth:      {360, 30, at(-6, 18, 0), at(24, 16, 0), at(-5, 0, 0), at(24, 0, 0)},
 	} {
 		_, d := load(t, "", r, now, reading{"a", now, 0, 0})
 		if len(d.Power) != w.points || !d.Power[0].Start.Equal(w.firstPoint) || !d.Power[w.points-1].Start.Equal(w.lastPt) {
