@@ -29,6 +29,7 @@ type Snapshot struct {
 	Newest  time.Time // the latest minute of history
 	Backup  store.Backup
 	Alerts  store.AlertState
+	Icon    store.Icon
 }
 
 // Watcher follows the recorder from the app, and starts it when it is not
@@ -48,13 +49,21 @@ func NewWatcher(db *store.Store, path string, command func() *exec.Cmd) *Watcher
 	return &Watcher{db: db, path: path, command: command}
 }
 
-// Run calls show every second until ctx is done.
+// Run calls show every second until ctx is done. It starts the recorder even if
+// the user stopped that earlier, but not if they do so while it is running.
 func (w *Watcher) Run(ctx context.Context, show func(Snapshot)) {
+	resumeErr := w.db.Resume(ctx)
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
 	var lastStart time.Time
 	for {
 		s, running, err := w.snapshot(ctx)
+		paused := false
+		if err == nil && !running {
+			paused, err = w.db.Paused(ctx)
+		}
+		err = errors.Join(err, resumeErr)
+		resumeErr = nil // once is enough
 		if ctx.Err() != nil {
 			return
 		}
@@ -63,6 +72,8 @@ func (w *Watcher) Run(ctx context.Context, show func(Snapshot)) {
 			s.Message = "Could not read the database: " + err.Error()
 		case running:
 			w.starts.Store(0)
+		case paused:
+			s.Message = "Recording was stopped. Close and open this window to go on."
 		case w.starts.Load() < maxStarts || time.Since(lastStart) < startWait:
 			if time.Since(lastStart) >= startWait {
 				lastStart = time.Now()
@@ -109,6 +120,9 @@ func (w *Watcher) snapshot(ctx context.Context) (s Snapshot, running bool, err e
 	if s.Alerts, err = w.db.AlertState(ctx); err != nil {
 		return s, running, err
 	}
+	if s.Icon, err = w.db.Icon(ctx); err != nil {
+		return s, running, err
+	}
 	s.Backup, err = w.db.Backup(ctx)
 	if s.Message == "" {
 		s.Message = backupMessage(s.Backup, time.Now())
@@ -134,7 +148,7 @@ func (w *Watcher) start() error {
 // Run does the starting.
 func (w *Watcher) Restart(ctx context.Context) error {
 	w.starts.Store(0)
-	return w.db.RequestStop(ctx)
+	return errors.Join(w.db.Resume(ctx), w.db.RequestStop(ctx))
 }
 
 // Stop stops the recorder and waits until it has. Run must have returned.

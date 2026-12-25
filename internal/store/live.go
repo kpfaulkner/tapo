@@ -84,7 +84,7 @@ func (s *Store) StartRecorder(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM live"); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE recorder SET seen_at = ?, message = '', stop = 0",
+	if _, err := tx.ExecContext(ctx, "UPDATE recorder SET seen_at = ?, message = '', stop = 0, paused = 0",
 		time.Now().Unix()); err != nil {
 		return err
 	}

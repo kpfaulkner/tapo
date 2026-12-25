@@ -10,14 +10,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/kpfaulkner/tapo/internal/appicon"
 	"github.com/kpfaulkner/tapo/internal/monitor"
 	"github.com/kpfaulkner/tapo/internal/plug"
 	"github.com/kpfaulkner/tapo/internal/store"
+	"github.com/kpfaulkner/tapo/internal/traymenu"
 )
 
 type fakePlug struct {
@@ -197,6 +200,9 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			os.Exit(1)
 		}
+		if err := db.StartRecorder(context.Background()); err != nil {
+			os.Exit(1)
+		}
 		_ = Run(context.Background(), Config{DB: db, Interval: 50 * time.Millisecond, Log: log.New(io.Discard, "", 0),
 			Fixed: []monitor.Target{{Addr: "1", Device: fakePlug{mac: "a"}}}})
 		return
@@ -232,6 +238,85 @@ func TestWatcherStartsAndStopsRecorder(t *testing.T) {
 	}
 	if w.children.Load() != 0 {
 		t.Error("the recorder is still running")
+	}
+}
+
+// After the user stopped the recorder, the app leaves it at that until it is
+// opened again.
+func TestPausedRecorderIsNotStarted(t *testing.T) {
+	db, path := openDB(t)
+	w := NewWatcher(db, path, func() *exec.Cmd {
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "TAPO_TEST_RECORDER="+path)
+		return cmd
+	})
+	watch := func() (shown chan Snapshot, end func()) {
+		ctx, cancel := context.WithCancel(context.Background())
+		shown = make(chan Snapshot, 100)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.Run(ctx, func(s Snapshot) { shown <- s })
+		}()
+		return shown, func() { cancel(); <-done }
+	}
+	runs := func(s Snapshot) bool { return len(s.Plugs) == 1 && s.Plugs[0].Err == nil }
+	shown, end := watch()
+	eventually(t, "the recorder", func() bool { return runs(<-shown) })
+	if err := db.Pause(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const stopped = "Recording was stopped. Close and open this window to go on."
+	eventually(t, "the message", func() bool { return (<-shown).Message == stopped })
+	eventually(t, "the recorder to end", func() bool { return w.children.Load() == 0 })
+	time.Sleep(3 * watchInterval)
+	if w.children.Load() != 0 || w.starts.Load() != 0 {
+		t.Error("it was started again")
+	}
+	end()
+	shown, end = watch() // as when the app is opened
+	eventually(t, "the recorder again", func() bool { return runs(<-shown) })
+	end()
+	if err := w.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestShowsState(t *testing.T) {
+	db, _ := openDB(t)
+	var got traymenu.Menu
+	shown := false
+	r := newRecorder(Config{DB: db, Log: log.New(io.Discard, "", 0),
+		Show: func(m traymenu.Menu, s bool) { got, shown = m, s }})
+	r.save(monitor.Status{Addr: "1", Time: time.Now(), Info: plug.Info{MAC: "a", Name: "Lamp"},
+		Reading: plug.Reading{Usage: &plug.Usage{PowerMilliwatts: 5000, TodayWh: 700}}})
+	r.show(t.Context())
+	if !shown || got.Tip != "5.0 W now, 0.7 kWh today. 1 of 1 plugs online." || got.Mark != appicon.None ||
+		!slices.Equal(got.Plugs, []traymenu.Plug{{Name: "Lamp", Power: "5.0 W"}}) {
+		t.Errorf("got %+v, shown %t", got, shown)
+	}
+	if err := db.SaveAlert(t.Context(), store.Alert{At: time.Now(), Title: "Lamp", Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	r.show(t.Context())
+	if got.Mark != appicon.Alert {
+		t.Errorf("with an alert: %+v", got)
+	}
+	state, err := db.AlertState(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(db.SeeAlerts(t.Context(), state.Newest), db.SetIcon(t.Context(), store.Icon{})); err != nil {
+		t.Fatal(err)
+	}
+	r.show(t.Context())
+	if got.Mark != appicon.None || shown {
+		t.Errorf("seen and switched off: %+v, shown %t", got, shown)
+	}
+	_ = db.Close()
+	r.show(t.Context())
+	if got.Mark != appicon.Problem || !strings.Contains(got.Tip, "Could not read the database") || !shown {
+		t.Errorf("without a database: %+v, shown %t", got, shown)
 	}
 }
 

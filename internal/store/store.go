@@ -123,6 +123,13 @@ CREATE TABLE bill ( -- always one row
 	months    INTEGER NOT NULL -- that each covers, or 0 for calendar months
 );
 INSERT INTO bill VALUES ('', 0);
+`, `
+ALTER TABLE recorder ADD COLUMN paused INTEGER NOT NULL DEFAULT 0; -- 1 if the user stopped it
+CREATE TABLE icon ( -- the one beside the clock, always one row
+	shown  INTEGER NOT NULL,
+	hinted INTEGER NOT NULL -- 1 if the user knows how to keep it in view
+);
+INSERT INTO icon VALUES (1, 0);
 `}
 
 // Device identifies a plug. The MAC address is what ties readings to it, as its

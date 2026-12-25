@@ -19,6 +19,7 @@ import (
 	"github.com/kpfaulkner/tapo/internal/monitor"
 	"github.com/kpfaulkner/tapo/internal/plug"
 	"github.com/kpfaulkner/tapo/internal/store"
+	"github.com/kpfaulkner/tapo/internal/traymenu"
 )
 
 const (
@@ -63,6 +64,9 @@ type Config struct {
 	Backup func(ctx context.Context, folder string) (warning string, err error)
 	// Notify shows a notification to the user. It is nil if this system can't.
 	Notify func(title, text string) error
+	// Show shows the state in the icon beside the clock, if that is to be shown. It
+	// is called every second and must not take long. It is nil if there is no icon.
+	Show func(m traymenu.Menu, shown bool)
 }
 
 type recorder struct {
@@ -157,8 +161,35 @@ func Run(ctx context.Context, c Config) error {
 			}
 			b.check(ctx, time.Now())
 			r.alerts.check(ctx, time.Now())
+			r.show(ctx)
 		}
 	}
+}
+
+// show passes on the state to the icon beside the clock. That is read from the
+// database, so that the icon and the app show the same.
+func (r *recorder) show(ctx context.Context) {
+	if r.Show == nil {
+		return
+	}
+	var plugs []monitor.Status
+	live, err := r.DB.Live(ctx)
+	for _, l := range live {
+		plugs = append(plugs, statusOf(l))
+	}
+	alerts, alertsErr := r.DB.AlertState(ctx)
+	icon, iconErr := r.DB.Icon(ctx)
+	if iconErr != nil {
+		icon.Shown = true // to show the problem
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	problem := r.message()
+	if err := errors.Join(err, alertsErr, iconErr); err != nil && problem == "" {
+		problem = "Could not read the database: " + err.Error()
+	}
+	r.Show(traymenu.Make(plugs, problem, alerts.Unseen), icon.Shown)
 }
 
 // write runs a database write that must finish even while stopping.

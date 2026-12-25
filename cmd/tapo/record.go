@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/kpfaulkner/tapo/internal/backup"
@@ -18,6 +19,7 @@ import (
 	"github.com/kpfaulkner/tapo/internal/plug"
 	"github.com/kpfaulkner/tapo/internal/recorder"
 	"github.com/kpfaulkner/tapo/internal/sim"
+	"github.com/kpfaulkner/tapo/internal/store"
 	"github.com/kpfaulkner/tapo/internal/tray"
 )
 
@@ -51,10 +53,13 @@ func runRecorder(ctx context.Context, s settings) error {
 
 	c := recorder.Config{DB: db, Interval: s.interval, Log: logger}
 	if tray.Supported {
-		icon := tray.New(s.title(), func() { go openWindow(s, logger) },
-			func(err error) { logger.Print(err) })
+		setting, err := db.Icon(ctx)
+		if err != nil {
+			return err
+		}
+		icon := tray.New(s.title(), setting.Shown, iconActions(ctx, s, db, logger))
 		defer icon.Close()
-		c.Notify = icon.Notify
+		c.Notify, c.Show = icon.Notify, icon.Show
 	}
 	if err := record(ctx, s, c, creds.Load); err != nil {
 		logger.Print(err)
@@ -90,20 +95,80 @@ func record(ctx context.Context, s settings, c recorder.Config, load func() (plu
 	return recorder.Run(ctx, c)
 }
 
-// openWindow shows the app, which may already be open.
-func openWindow(s settings, logger *log.Logger) {
-	if tray.ShowWindow(s.title()) {
-		return
+// iconActions returns what the icon beside the clock does.
+func iconActions(ctx context.Context, s settings, db *store.Store, logger *log.Logger) tray.Actions {
+	window := &opener{
+		show: func() bool { return tray.ShowWindow(s.title()) },
+		start: func() (wait func() error, err error) {
+			program, err := os.Executable()
+			if err != nil {
+				return nil, err
+			}
+			command := exec.Command(program, s.args()...)
+			return command.Wait, command.Start()
+		},
 	}
-	program, err := os.Executable()
-	if err == nil {
-		command := exec.Command(program, s.args()...)
-		if err = command.Start(); err == nil {
-			_ = command.Wait() // it reports its own problems
-			return
+	return tray.Actions{
+		Open: func() {
+			go func() {
+				if err := window.open(); err != nil {
+					logger.Print("open the app: ", err)
+				}
+			}()
+		},
+		Stop: func() {
+			logger.Print("stopped from the icon beside the clock")
+			if err := db.Pause(ctx); err != nil {
+				logger.Print("stop recording: ", err)
+			}
+		},
+		StopNote: func() string {
+			a := &application{settings: s, entry: autostartName()}
+			if a.keeps() {
+				return "Nothing is recorded until you open the app again, or sign in to Windows again."
+			}
+			return "Nothing is recorded until you open the app again."
+		},
+		Problem: func(err error) { logger.Print(err) },
+	}
+}
+
+// openTimeout is how long the window can take to appear before a click on the
+// icon tries again.
+const openTimeout = 15 * time.Second
+
+// opener shows the window of the app, and starts the app if there is none.
+type opener struct {
+	show  func() bool // brings the window to the front, if there is one
+	start func() (wait func() error, err error)
+
+	mu      sync.Mutex
+	started time.Time // of an app that is still running, or zero
+}
+
+// open returns when the window is in front, or the app that it started is
+// starting. That takes a moment, in which a double click must not start another.
+func (o *opener) open() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.show() || time.Since(o.started) < openTimeout {
+		return nil
+	}
+	wait, err := o.start()
+	if err != nil {
+		return err
+	}
+	at := time.Now()
+	o.started = at
+	go func() {
+		_ = wait() // it reports its own problems
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if o.started.Equal(at) {
+			o.started = time.Time{}
 		}
-	}
-	logger.Print("open the app: ", err)
+	}()
+	return nil
 }
 
 // findPlugs returns the energy plugs that answer discovery.

@@ -66,13 +66,13 @@ func TestSwap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := swap(path, store.Backup{}); err == nil || count(path) != 3 {
+	if _, err := swap(path, store.Backup{}, store.Icon{}); err == nil || count(path) != 3 {
 		t.Errorf("replaced it while a recorder is running: %v", err)
 	}
 	_ = lock.Close()
 
 	state := store.Backup{Enabled: true, Folder: "mine", LastAt: now}
-	old, err := swap(path, state)
+	old, err := swap(path, state, store.Icon{Hinted: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +86,9 @@ func TestSwap(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	if got, err := db.Backup(t.Context()); err != nil || !got.LastAt.Equal(now) || got.Folder != "mine" || !got.Enabled {
 		t.Errorf("settings %+v, error %v", got, err)
+	}
+	if got, err := db.Icon(t.Context()); err != nil || got.Shown || !got.Hinted {
+		t.Errorf("icon %+v, error %v", got, err)
 	}
 	if seen, _, err := db.Recorder(t.Context()); err != nil || time.Since(seen) < time.Hour {
 		t.Errorf("a recorder seems to be running: %v, %v", seen, err)
@@ -112,7 +115,7 @@ func TestSwapDamaged(t *testing.T) {
 	if _, err := backup.Prepare(t.Context(), source, path); err != nil {
 		t.Fatal(err)
 	}
-	old, err := swap(path, store.Backup{Enabled: true})
+	old, err := swap(path, store.Backup{Enabled: true}, store.Icon{Shown: true})
 	if err != nil {
 		t.Fatal(err)
 	}

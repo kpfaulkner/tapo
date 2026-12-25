@@ -2,6 +2,8 @@
 
 package tray
 
+import "github.com/kpfaulkner/tapo/internal/traymenu"
+
 // Supported says whether this system can show the icon and notifications.
 const Supported = false
 
@@ -9,7 +11,10 @@ const Supported = false
 type Tray struct{}
 
 // New does nothing on this system.
-func New(string, func(), func(error)) *Tray { return &Tray{} }
+func New(string, bool, Actions) *Tray { return &Tray{} }
+
+// Show does nothing on this system.
+func (*Tray) Show(traymenu.Menu, bool) {}
 
 // Notify does nothing on this system.
 func (*Tray) Notify(string, string) error { return nil }

@@ -29,6 +29,7 @@ type Source interface {
 	Alerts(ctx context.Context) ([]store.Alert, error)
 	SeeAlerts(ctx context.Context, newest int64) error
 	RequestTestAlert(ctx context.Context) error
+	SetIcon(ctx context.Context, i store.Icon) error
 }
 
 // Options are what the window needs from the program.
@@ -40,6 +41,8 @@ type Options struct {
 	// it, and is nil if that is not possible.
 	Keep    bool
 	SetKeep func(bool) error
+	// Icon is whether this system can show an icon beside the clock.
+	Icon bool
 	// Login is called to change the Tapo login. It is nil if none is needed.
 	Login func()
 	// Restorer restores backups. It is nil if there are none.
@@ -55,8 +58,9 @@ type Window struct {
 	costs   *Costs
 	alerts  *Alerts
 	data    *Data
+	icon    *iconSetting // nil if this system has none
 	note    string
-	problem string // from the checkbox
+	problem string // from a checkbox
 	newest  time.Time
 }
 
@@ -95,7 +99,16 @@ func NewWindow(app *ui.App, o Options) *Window {
 		}
 	})
 	bar := newBox(ui.HBox(12))
-	bar.Add(keep, ui.Weight(1))
+	if o.Icon {
+		w.icon = newIconSetting(o.Source, func(problem string) { w.problem = problem })
+		choices := newBox(ui.HBox(24))
+		choices.Add(keep)
+		choices.Add(w.icon.checkbox)
+		bar.Add(choices, ui.Weight(1))
+		w.view.root.Add(w.icon.hint)
+	} else {
+		bar.Add(keep, ui.Weight(1))
+	}
 	if o.Login != nil {
 		login := ui.NewButton("Change Tapo login")
 		login.OnClick(o.Login)
@@ -135,6 +148,9 @@ func (w *Window) Show(s recorder.Snapshot) {
 		w.data.Show(s.Backup)
 		w.view.SetAlerts(s.Alerts.Unseen)
 		w.alerts.Show(s.Alerts)
+		if w.icon != nil {
+			w.icon.show(s.Icon)
+		}
 	}
 	if !s.Newest.Equal(w.newest) {
 		w.newest = s.Newest

@@ -33,7 +33,7 @@ M12 (done). In graphs, allow use to select timerange (by clicking/dragging on gr
 M13 (done). Alerts. A Windows notification when a plug does something worth knowing, by rules set for each plug. eg. the fridge has used almost nothing for 3 hours, the heater has been on for 4 hours, the washing machine has finished, or a plug can't be reached.
 M14 (done). Compare periods. This month against last month for each plug, in kWh and dollars, and two periods on one graph.
 M15 (done). Bill estimate. Include the daily supply charge, and show what the current bill is heading for.
-M16. Tray icon. Power now beside the Windows clock, a click to open the app, and a sign that recording works.
+M16 (done). Tray icon. Power now beside the Windows clock, a click to open the app, and a sign that recording works.
 M17. macOS menu bar. The same as M16 for a Mac: power now in the menu bar, with a menu to see each plug and open the app.
 M18. Build with GitHub Actions. Windows on every push to main, macOS only when a tag is created, to limit the cost.
 M19. In Windows (unsure about MacOS) there is no icon for the application (in the task bar)
@@ -1276,12 +1276,12 @@ A 3-month bill of five plugs loads in half a second.
 
 ### M16: tray icon
 
-**Status:** designed, not started. It builds on the plain icon from M13. If M16 comes first, it includes that icon.
+**Status:** done. It builds on the plain icon from M13. Tested with simulated plugs on a real desktop at 100 % scaling. The checks that need real plugs, a restart, other scaling or time are still to do.
 
 #### What it does
 
 - **Pointing at it** shows "412 W now, 3.2 kWh today. 5 of 5 plugs online."
-- **A click** opens the app. If its window is already open, that comes to the front instead of a second one.
+- **A click** opens the app. If its window is already open, that comes to the front instead of a second one. A double click doesn't start two.
 - **A right click** opens a menu:
 
 | Item | What it does |
@@ -1290,13 +1290,17 @@ A 3-month bill of five plugs loads in half a second.
 | Each plug with its power, highest first | For reading only. At most 10. |
 | Stop recording | Stops until the app is opened or the next login, after asking |
 
+The app starts a recorder that isn't running, so it has to know that this one was stopped on purpose. That is kept in the database. A window that is open then says so, and doesn't start it until it's closed and opened again.
+
 - **The icon itself** shows the state:
 
 | Icon | Meaning |
 | --- | --- |
 | Normal | Recording |
-| With a yellow mark | A problem: no plug can be reached, or saving fails. Pointing at it says what. |
-| With a red mark | There are alerts that haven't been seen |
+| With a yellow triangle | A problem: no plug can be reached, or saving fails. Pointing at it says what. |
+| With a red dot | There are alerts that haven't been seen. This goes before a problem. |
+
+The marks differ in shape too, as not everyone sees the difference between yellow and red.
 
 No icon means that nothing is recording, which is as useful to know.
 
@@ -1304,10 +1308,11 @@ No icon means that nothing is recording, which is as useful to know.
 
 In the recorder, as it's the program that is always running. The icon is therefore there while recording, with or without the window, and goes away when recording stops.
 
-- Windows hides new icons behind the arrow beside the clock, and a program can't change that. The app says once how to drag it out.
+- Windows hides new icons behind the arrow beside the clock, and a program can't change that. The Plugs tab says how to drag it out, until that is dismissed.
 - It's on by default. A checkbox on the Plugs tab, "Show an icon beside the clock", turns it off. Alerts then only add it for as long as their notification shows.
 - The icon runs on its own thread, with its own hidden window. A failure there is logged and must never affect recording.
-- When Explorer restarts, all icons are lost. Windows then tells every ordinary window, so the hidden one has to be of that kind, and the icon is added again.
+- It follows the scaling of the screen with the clock, and is drawn at exactly the size Windows asks for.
+- When Explorer restarts, all icons are lost. Windows then tells every ordinary window, so the hidden one has to be of that kind, and the icon is added again. It also says so when only the scaling changes, while the icon is still there, so any old one is removed first.
 - The icon isn't registered with a fixed ID, as Windows ties that to the program's path, and it would stop working when the app is moved.
 
 The app's own window and `tapo.exe` also get the icon made for the Mac app, in place of the general one they have now.
@@ -1316,10 +1321,16 @@ The app's own window and `tapo.exe` also get the icon made for the Mac app, in p
 
 | Part | Purpose |
 | --- | --- |
-| `internal/tray` | The tooltip, menu, clicks and marks, added to what M13 has. |
-| `internal/recorder` | Passes on the state each second. |
-| `internal/store` | The checkbox, in a new database version. |
+| `internal/appicon` | Draws the icon at any size, with or without a mark. Also used for the window. |
+| `internal/traymenu` | What the tooltip, menu and mark should be, from the recorder's state. Plain code, for M17 too. |
+| `internal/tray` | Shows that on Windows, added to what M13 has. |
+| `internal/recorder` | Passes on the state each second, as read from the database, so that it's the same as in the app. |
+| `internal/store` | The checkbox, the hint, and whether recording was stopped on purpose, in database version 8. |
 | `cmd/tapo` | Opening the app or bringing it to the front, and the icon of the program. |
+
+`make resources` puts the icon and name in `tapo.exe`, with the tool [go-winres](https://github.com/tc-hib/go-winres). What it makes is committed, so it's only needed after a change.
+
+Restoring a backup keeps this computer's choice for the icon.
 
 #### Not included
 
@@ -1330,13 +1341,14 @@ The app's own window and `tapo.exe` also get the icon made for the Mac app, in p
 
 #### Done when
 
-- [ ] The icon shows the same power and kWh as the Plugs tab, within a few seconds.
-- [ ] It opens the app, and brings an open or minimised window to the front.
+- [ ] The icon shows the same power and kWh as the Plugs tab, within a few seconds. (Both read the same values, checked in tests. Not yet compared with real plugs.)
+- [x] It opens the app, and brings an open or minimised window to the front.
 - [ ] It's there after a restart and login, without opening the app.
-- [ ] It comes back after Explorer restarts, and isn't left behind when recording stops.
-- [ ] The marks appear and go away with a problem and with alerts.
-- [ ] It's sharp at 100, 150 and 200 % display scaling.
-- [ ] A month of running doesn't use more and more memory.
+- [x] It isn't left behind when recording stops.
+- [ ] It comes back after Explorer restarts. (It does when sent the message that Windows sends then.)
+- [ ] The marks appear and go away with a problem and with alerts. (Checked in tests, not by eye beside the clock.)
+- [ ] It's sharp at 100, 150 and 200 % display scaling. (The images are, at each size. Only 100 % was tried.)
+- [ ] A month of running doesn't use more and more memory. (6,000 changes in a row didn't.)
 
 ### M17: macOS menu bar
 
@@ -1398,7 +1410,7 @@ Both menuet and the app's window need to run the main part of a Mac program, and
 
 Reading the database is done in the background, every few seconds. Building the menu only uses what was last read, as slow work there would freeze it.
 
-If M17 comes before M16, it includes `internal/traymenu` and the checkbox, with its new database version.
+`internal/traymenu` and the checkbox exist since M16.
 
 #### Not included
 

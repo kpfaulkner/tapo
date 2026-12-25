@@ -23,6 +23,8 @@ HOST_GOARCH := $(shell go env GOARCH)
 APP := $(BIN_DIR)/Tapo Energy Monitor.app
 SIGN ?= -
 
+NAME := Tapo energy monitor
+
 # Extra arguments for run and probe, e.g. make run ARGS="-interval 5s".
 ARGS ?=
 
@@ -34,7 +36,7 @@ $(foreach c,$(COMMANDS),CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) go build $(if $(filt
 )
 endef
 
-.PHONY: all help app build build-all windows linux darwin macos $(PLATFORMS) run probe discover test vet lint fmt check clean
+.PHONY: all help app resources build build-all windows linux darwin macos $(PLATFORMS) run probe discover test vet lint fmt check clean
 
 all: build
 
@@ -45,6 +47,7 @@ help:
 	@echo "make linux          build for Linux, amd64 and arm64"
 	@echo "make macos          build for macOS, amd64 (Intel) and arm64 (Apple Silicon)"
 	@echo "make app            build the macOS app into $(BIN_DIR)/, on a Mac only"
+	@echo "make resources      renew the icon and name inside tapo.exe, after a change"
 	@echo "make <os>-<arch>    build for one of: $(PLATFORMS)"
 	@echo "make run            run the desktop app"
 	@echo "make probe          read real plugs from the command line"
@@ -77,6 +80,13 @@ app:
 	cp build/macos/Info.plist "$(APP)/Contents/"
 	cp build/macos/AppIcon.icns "$(APP)/Contents/Resources/"
 	codesign --force --sign "$(SIGN)" "$(APP)"
+
+# The icon and name that Windows shows for tapo.exe. The files this makes are
+# committed, and go build picks them up, so this is only for after a change.
+resources:
+	cd cmd/tapo && go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64,arm64 --manifest none \
+		--icon ../../internal/appicon/icon.png --original-filename tapo.exe \
+		--file-description "$(NAME)" --product-name "$(NAME)" --file-version 1.0.0.0 --product-version 1.0.0.0
 
 run:
 	go run ./cmd/tapo $(ARGS)

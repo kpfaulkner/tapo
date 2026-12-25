@@ -6,6 +6,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/kpfaulkner/tapo/internal/appicon"
 )
 
 func TestSetText(t *testing.T) {
@@ -31,8 +33,23 @@ func TestDataSize(t *testing.T) {
 	}
 }
 
-func TestIcon(t *testing.T) {
-	if loadIcon(smCxIcon) == 0 {
-		t.Error("the icon does not load")
+func TestMakeIcon(t *testing.T) {
+	for _, size := range []int{16, 20, 24, 32, 48, 64} { // as at 100 to 200 %
+		for _, mark := range []appicon.Mark{appicon.None, appicon.Problem, appicon.Alert} {
+			icon := makeIcon(size, mark)
+			if icon == 0 {
+				t.Errorf("Windows refuses mark %d at size %d", mark, size)
+			}
+			destroyIcon(icon)
+		}
+	}
+	if size := iconSize(smCxSmallIcon); size < 16 {
+		t.Errorf("size %d", size)
+	}
+}
+
+func TestMenuText(t *testing.T) {
+	if got, want := menuText("Tom & Jerry's\tTV"), "Tom && Jerry's TV"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

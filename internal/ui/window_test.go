@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kpfaulkner/guie/guitest"
 	"github.com/kpfaulkner/guie/render"
@@ -64,6 +65,84 @@ func TestWindow(t *testing.T) {
 	}
 	click(t, h, "Graphs")
 	wantTexts(t, h, "Power now")
+}
+
+func TestIconSetting(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "tapo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	h := guitest.New(960, 680) // the size of the real window
+	w := NewWindow(h.App, Options{Source: db, SetKeep: func(bool) error { return nil }, Login: func() {}, Icon: true})
+	h.SetContent(w.Widget())
+	state := func() store.Icon {
+		t.Helper()
+		i, err := db.Icon(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return i
+	}
+	show := func() {
+		t.Helper()
+		b, err := db.Backup(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.LastAt = time.Now() // as if it was made
+		w.Show(recorder.Snapshot{Backup: b, Icon: state()})
+	}
+	const box = "Show an icon beside the clock"
+	if h.Step().HasText(iconHint) {
+		t.Error("hint before the setting is known")
+	}
+	show()
+	wantTexts(t, h, box, iconHint, "Change Tapo login")
+	for _, op := range h.Frame().OpsOfKind(guitest.OpDrawText) {
+		if end := op.A.X + h.App.Theme().Font.Measure(op.Text).W; end > 960 {
+			t.Errorf("%q ends at %.0f, outside the window", op.Text, end)
+		}
+	}
+	click(t, h, "OK")
+	show()
+	if h.Step().HasText(iconHint) || !state().Hinted {
+		t.Error("the hint stays")
+	}
+	click(t, h, box)
+	show()
+	if state().Shown || w.icon.checkbox.IsChecked() || !state().Hinted {
+		t.Errorf("after switching it off: %+v", state())
+	}
+	click(t, h, box)
+	show()
+	if !state().Shown || !w.icon.checkbox.IsChecked() {
+		t.Errorf("after switching it on: %+v", state())
+	}
+
+	_ = db.Close()
+	click(t, h, box)
+	h.Step()
+	if !w.icon.checkbox.IsChecked() {
+		t.Error("it looks switched off, but was not saved")
+	}
+	w.Show(recorder.Snapshot{})
+	if !h.Step().TextContaining("Could not change that: ") {
+		t.Errorf("no problem shown; texts = %q", h.Frame().Texts())
+	}
+}
+
+func TestNoIconSetting(t *testing.T) {
+	h := guitest.New(960, 680)
+	db, err := store.Open(filepath.Join(t.TempDir(), "tapo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	h.SetContent(NewWindow(h.App, Options{Source: db}).Widget())
+	if h.Step().TextContaining("beside the clock") {
+		t.Error("the choice shows on a system without the icon")
+	}
 }
 
 func TestLogin(t *testing.T) {

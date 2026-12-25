@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"os"
@@ -96,4 +97,42 @@ func TestLoginChangedWhileStarting(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Error("the recorder goes on with the old login")
 	}
+}
+
+// Clicks on the icon show the window. They start the app if there is none, but
+// only once while it is starting.
+func TestOpener(t *testing.T) {
+	window, starts := false, 0
+	ended := make(chan error)
+	var startErr error
+	o := &opener{
+		show:  func() bool { return window },
+		start: func() (func() error, error) { starts++; return func() error { return <-ended }, startErr },
+	}
+	open := func(want int) {
+		t.Helper()
+		if err := o.open(); !errors.Is(err, startErr) || starts != want {
+			t.Fatalf("started %d times, want %d, error %v", starts, want, err)
+		}
+	}
+	open(1)
+	open(1) // a double click
+	window = true
+	open(1)
+	window = false
+	ended <- nil // it was closed
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		o.mu.Lock()
+		gone := o.started.IsZero()
+		o.mu.Unlock()
+		if gone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("it does not notice that the app has ended")
+		}
+	}
+	startErr = errors.New("no such file")
+	open(2)
+	open(3) // so a failure can be tried again
 }

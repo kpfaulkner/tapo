@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"image"
 	"log"
 	"os"
 	"os/exec"
@@ -12,11 +13,13 @@ import (
 
 	"github.com/kpfaulkner/guie/ui"
 
+	"github.com/kpfaulkner/tapo/internal/appicon"
 	"github.com/kpfaulkner/tapo/internal/autostart"
 	"github.com/kpfaulkner/tapo/internal/creds"
 	"github.com/kpfaulkner/tapo/internal/plug"
 	"github.com/kpfaulkner/tapo/internal/recorder"
 	"github.com/kpfaulkner/tapo/internal/store"
+	"github.com/kpfaulkner/tapo/internal/tray"
 	tapoui "github.com/kpfaulkner/tapo/internal/ui"
 )
 
@@ -39,7 +42,15 @@ type application struct {
 func runApp(ctx context.Context, s settings) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	app := ui.NewApp(ui.WithTitle(s.title()), ui.WithSize(960, 680))
+	options := []ui.AppOption{ui.WithTitle(s.title()), ui.WithSize(960, 680)}
+	if runtime.GOOS != "darwin" { // there it belongs to the app as a whole
+		var icons []image.Image
+		for _, size := range []int{16, 20, 24, 32, 40, 48, 64, 256} {
+			icons = append(icons, appicon.Draw(size, appicon.None))
+		}
+		options = append(options, ui.WithIcon(icons...))
+	}
+	app := ui.NewApp(options...)
 	context.AfterFunc(ctx, app.Quit)
 
 	if s.simulate && s.db == "" {
@@ -150,7 +161,7 @@ func (a *application) stopFollowing() {
 // recorder.
 func (a *application) showWindow(ctx context.Context) {
 	if a.window == nil {
-		o := tapoui.Options{Source: a.db, Note: a.note, Keep: a.keeps()}
+		o := tapoui.Options{Source: a.db, Note: a.note, Keep: a.keeps(), Icon: tray.Supported}
 		canKeep, note := keepsFrom(runtime.GOOS, a.program)
 		if a.settings.simulate {
 			o.Note = "Simulated plugs"

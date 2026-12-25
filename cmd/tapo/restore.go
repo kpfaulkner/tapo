@@ -53,7 +53,7 @@ func (a *application) restore(ctx context.Context, folder string) {
 // replaceDatabase lets go of the database and replaces it. It returns what to
 // tell the user.
 func (a *application) replaceDatabase(folder string) (note string, err error) {
-	state := store.Backup{Enabled: true}
+	state, icon := store.Backup{Enabled: true}, store.Icon{Shown: true}
 	if folder != backup.DefaultFolder(a.settings.db) {
 		state.Folder = folder
 	}
@@ -61,6 +61,9 @@ func (a *application) replaceDatabase(folder string) (note string, err error) {
 	if a.db != nil {
 		// The settings belong to this computer, so they are not restored.
 		if state, err = a.db.Backup(context.Background()); err != nil {
+			return "", err
+		}
+		if icon, err = a.db.Icon(context.Background()); err != nil {
 			return "", err
 		}
 		if err := a.watcher.Stop(); err != nil {
@@ -72,7 +75,7 @@ func (a *application) replaceDatabase(folder string) (note string, err error) {
 			return "", err
 		}
 	}
-	old, err := swap(a.settings.db, state)
+	old, err := swap(a.settings.db, state, icon)
 	if err != nil {
 		return "", err
 	}
@@ -80,8 +83,8 @@ func (a *application) replaceDatabase(folder string) (note string, err error) {
 }
 
 // swap puts the prepared backup in place of the database at path, with the given
-// backup settings. If that fails, the database is as it was.
-func swap(path string, state store.Backup) (old string, err error) {
+// settings for backups and the icon. If that fails, the database is as it was.
+func swap(path string, state store.Backup, icon store.Icon) (old string, err error) {
 	lock, err := recorder.TryLock(path)
 	if err != nil {
 		return "", err
@@ -91,14 +94,14 @@ func swap(path string, state store.Backup) (old string, err error) {
 	if err != nil {
 		return "", fmt.Errorf("%w. Close any other window of this app and try again", err)
 	}
-	if err := adopt(path, state); err != nil {
+	if err := adopt(path, state, icon); err != nil {
 		return "", errors.Join(err, undo())
 	}
 	return old, nil
 }
 
 // adopt upgrades a restored database if needed, and makes it this computer's.
-func adopt(path string, state store.Backup) (err error) {
+func adopt(path string, state store.Backup, icon store.Icon) (err error) {
 	db, err := store.Open(path)
 	if err != nil {
 		return err
@@ -106,6 +109,9 @@ func adopt(path string, state store.Backup) (err error) {
 	defer func() { err = errors.Join(err, db.Close()) }()
 	ctx := context.Background()
 	if err := db.KeepBackupState(ctx, state); err != nil {
+		return err
+	}
+	if err := db.SetIcon(ctx, icon); err != nil {
 		return err
 	}
 	return db.EndRecorder(ctx, "") // the one that ran when the backup was made
