@@ -40,9 +40,9 @@ var ranges = []struct {
 	step, barStep time.Duration
 }{
 	LastHour:  {"Last hour", time.Hour, time.Minute, 5 * time.Minute},
-	LastDay:   {"Last day", day, 5 * time.Minute, time.Hour},
-	LastWeek:  {"Last week", 7 * day, 30 * time.Minute, day},
-	LastMonth: {"Last month", 30 * day, 2 * time.Hour, day},
+	LastDay:   {"Last 24 hours", day, 5 * time.Minute, time.Hour},
+	LastWeek:  {"Last 7 days", 7 * day, 30 * time.Minute, day},
+	LastMonth: {"Last 30 days", 30 * day, 2 * time.Hour, day},
 }
 
 // RangeNames returns the name of each range, indexed by Range.

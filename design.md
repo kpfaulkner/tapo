@@ -28,6 +28,7 @@ M7 (done). On the graph page... allow all plugs to be displayed at once so it's 
 M8 (done). Allow prices/costs to not just be weekday vs weekends... but also prices change for date ranges. eg. between 1st Jan to 30th March might be one set of prices... then April to July might be another set.   So allow the user to also define different sets of prices for different date ranges.
 M9 (done). On graph page, allow the line graph to switch between average power (W) and cost.
 M10. Support macOS, including recording in the background from login.
+M11. Back up the history automatically, restore it, and export readings and costs to CSV.
 
 ## Milestone designs
 
@@ -223,11 +224,11 @@ Each range ends now. Rows are grouped in the query to keep graphs readable and q
 | Range | Power: one point per | Energy: one bar per |
 | --- | --- | --- |
 | Last hour | 1 minute | 5 minutes |
-| Last day | 5 minutes | hour |
-| Last week (7 days) | 30 minutes | day |
-| Last month (30 days) | 2 hours | day |
+| Last 24 hours | 5 minutes | hour |
+| Last 7 days | 30 minutes | day |
+| Last 30 days | 2 hours | day |
 
-Hours and days on the graphs are in local time. Bars are whole hours or days, except the last, so the last week is today and the 6 days before it.
+Hours and days on the graphs are in local time. Bars are whole hours or days, except the last, so the last 7 days are today and the 6 days before it.
 
 #### Calculations
 
@@ -634,7 +635,7 @@ The line shows what the plugs cost to run at that moment, in **cents per hour**:
 | Option | Why (not) |
 | --- | --- |
 | Cents per hour (chosen) | The cost version of power. It has the same meaning in every time range, and a change of price shows as a step in the line, even if the power stays the same. |
-| Cost of each point | The numbers would depend on the range, as a point is 1 minute in the last hour but 2 hours in the last month. The bars already show the cost of each period. |
+| Cost of each point | The numbers would depend on the range, as a point is 1 minute in the last hour but 2 hours in the last 30 days. The bars already show the cost of each period. |
 | Running total | Always goes up, so it hides when the money is spent. Added later as another choice, see below. |
 
 Cents, not dollars, because most plugs cost well under a dollar an hour: a 6 W plug would be $0.0015.
@@ -668,7 +669,7 @@ Added after M9. The line starts from zero at the left edge of the graph and clim
 
 - It is based on the plug's own kWh count, like the bars and the Costs tab, not on average power.
 - While nothing is used or recorded, the line stays flat instead of breaking. A plug's line starts at its first known use in the time range.
-- In the last week and last month, it can differ from the bars added up: the line starts at this time of day 7 or 30 days ago, and the bars at a midnight. The last day can differ in the same way, by up to an hour.
+- In the last 7 and 30 days, it can differ from the bars added up: the line starts at this time of day 7 or 30 days ago, and the bars at a midnight. The last 24 hours can differ in the same way, by up to an hour.
 - Hovering shows the total up to then, such as "$0.42 so far".
 
 #### Calculating it
@@ -804,3 +805,109 @@ On a Mac:
 - [ ] After a restart and login, readings are recorded without opening the app.
 - [ ] With the checkbox off, closing the app stops the recorder, and nothing starts at the next login.
 - [ ] Refusing permission shows the message, and allowing it afterwards starts the readings.
+
+### M11: backup and export
+
+**Status:** designed, not started.
+
+All history and prices are in one file on one PC. This milestone keeps copies of it, puts one back when needed, and exports readings for use in a spreadsheet.
+
+#### The Data tab
+
+A fourth tab, **Data**, beside Costs:
+
+| Section | Contents |
+| --- | --- |
+| Backup | A checkbox "Back up every day", the folder with a **Change** button, when the last backup was made, **Back up now**, and **Restore...** |
+| Export | What to export, the period, and **Export...** |
+
+#### Daily backup
+
+- **On by default**, to a `backups` folder beside the database. That protects against a damaged file or a mistake, but not a failed disk, so the tab suggests choosing a folder on another drive or one that syncs, such as OneDrive.
+- **Made by the recorder,** as it's the program that is always running. It makes one when the newest is over a day old, including soon after it starts. The app only shows the result, and passes on "Back up now" through the database, as it does for stopping the recorder.
+- **A proper copy:** just copying `tapo.db` isn't safe, as the newest readings are often still in `tapo.db-wal`. SQLite's `VACUUM INTO` makes a complete, single file while recording goes on.
+- **Checked before it counts:** the copy is made in the same folder under a temporary name, checked with SQLite's `quick_check`, compressed, and only then given its real name. An unfinished backup can't be mistaken for a good one.
+- **Named by local date and time,** such as `tapo-2026-12-25-0930.db.gz`.
+- **Contents:** all readings and prices. The Tapo login isn't in the database, so it isn't in the backup.
+
+Measured with made-up readings, for five plugs and a full year:
+
+| | |
+| --- | --- |
+| Making and checking a copy | Under 1s |
+| Size | 78 MB, or 30 MB compressed |
+| Compressing | 2.5s |
+
+#### How many are kept
+
+The newest 7 daily backups, and the first of each of the last 3 months. Every backup holds the whole history, so older ones only matter if a problem goes unnoticed. After a year that's up to 10 files and about 0.3 GB.
+
+- Only files with the app's own naming are ever deleted, and only after a new backup has succeeded.
+- **Nothing is deleted if the new backup has fewer readings than the one before.** History only grows, so that means something is wrong, such as a new empty database using the same folder. The tab says so.
+
+#### When a backup fails
+
+For example, if the drive is unplugged or full. The recorder carries on recording, tries again every hour, and writes the reason to `recorder.log`. The Data tab shows the problem. If there has been no backup for 7 days, it's also shown on the Plugs tab, as few people would look in the Data tab.
+
+#### Restore
+
+1. **Restore...** opens a file dialog in the backup folder.
+2. The app unpacks the file to a temporary one and checks it: that it's undamaged, is a database of this app, and isn't from a newer version. A backup from an older version is upgraded as usual.
+3. It then asks, giving the dates: "Replace all history and prices with the backup from 24 Dec 2026? It has readings from 1 Mar 2026 to 24 Dec 2026."
+4. The recorder stops, the current database is renamed to `tapo-before-restore-<date and time>.db`, the backup takes its place, and the recorder starts again.
+
+- The current database is never deleted, so a restore can be undone by hand. If a step fails, it's put back.
+- Readings made since the backup are missing afterwards. The plug's own count still covers today, so only the days in between are lost.
+- **If the database can't be opened,** the app now only shows an error. It will offer Restore there too, as that is when it's needed most.
+- **On a new PC,** or to move from Windows to a Mac: install the app, then restore the backup. The Tapo login has to be entered again.
+
+#### Export
+
+| Choice | One row for each | Columns |
+| --- | --- | --- |
+| Daily use and costs | Plug and day | Date, plug, MAC address, kWh, cost |
+| Hourly use and costs | Plug and hour | Start, plug, MAC address, kWh, cost |
+| All readings | Plug and minute | Start, start in UTC, plug, MAC address, average W, highest W, volts, amps, the plug's kWh today and this month |
+
+- **Period:** the same as the Costs tab, plus "Everything".
+- **kWh and costs** are worked out as in the Costs tab, so they add up to the same. The cost is empty if there are no prices. Days and hours without a known use have no row.
+- **Format:** CSV that opens directly in Excel, Google Sheets or LibreOffice. Times are local, such as `2026-12-24 17:30`. Numbers have no units, and use a point for decimals. Plug names that a spreadsheet would run as a formula are written as plain text.
+- **Large exports:** five plugs make about 220,000 rows of readings a month, and Excel can only open about a million. The app says so after exporting more than that.
+- It's written in the background, under a temporary name until it's complete, so a failed export doesn't leave half a file or damage the one it replaces.
+
+#### Settings
+
+Whether to back up, the folder and the last result are saved in the database, as both the app and the recorder need them. That takes a new `setting` table, so database version 5. Older versions of the app can't open the database after that.
+
+The folder belongs to one PC, so after a restore the current settings are kept, not the ones in the backup.
+
+With `-sim`, there are no backups, unless `-db` is given and it's switched on.
+
+#### Structure
+
+| Part | Purpose |
+| --- | --- |
+| `internal/backup` | Making, checking, listing, deleting and restoring backups. |
+| `internal/export` | Writing the CSV files. |
+| `internal/store` | Making the copy, and the settings. |
+| `internal/graph` | Energy and cost by hour and day for any period, shared with the Costs tab. |
+| `internal/recorder` | When to make a backup. |
+| `internal/ui` | The Data tab. |
+| `cmd/tapo` | Swapping the database during a restore, and offering that when it can't be opened. |
+
+#### Not included
+
+- Uploading to a cloud service. A folder that syncs does that.
+- Encrypting backups. They show when plugs were in use, so take care with a shared folder.
+- Combining a backup with newer readings.
+- Importing CSV files.
+- Exporting on a schedule.
+
+#### Done when
+
+- [ ] A backup is made every day without opening the app, and readings carry on without a gap.
+- [ ] A backup restored on another PC, or with an empty database, shows the same graphs and costs.
+- [ ] A damaged file, a file that isn't a backup, and one from a newer version are all refused, and the current history is unchanged.
+- [ ] If the backup folder is missing, recording carries on, the problem shows, and backups start again once it's back.
+- [ ] Old backups are deleted as described, and other files in the folder are left alone.
+- [ ] A daily export for last month adds up to the Costs tab, and opens correctly in Excel.

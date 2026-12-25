@@ -26,7 +26,7 @@ func TestGraphs(t *testing.T) {
 	g := NewGraphs(h.App, db)
 	h.SetContent(g.Widget())
 	g.SetActive(true)
-	wantTexts(t, h, "Last day", "All plugs", "No readings in this period")
+	wantTexts(t, h, "Last 24 hours", "All plugs", "No readings in this period")
 
 	now := time.Now().Truncate(time.Minute)
 	for _, mac := range []string{"a", "b"} {
