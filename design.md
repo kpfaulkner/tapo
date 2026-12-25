@@ -35,7 +35,7 @@ M14 (done). Compare periods. This month against last month for each plug, in kWh
 M15 (done). Bill estimate. Include the daily supply charge, and show what the current bill is heading for.
 M16 (done). Tray icon. Power now beside the Windows clock, a click to open the app, and a sign that recording works.
 M17. macOS menu bar. The same as M16 for a Mac: power now in the menu bar, with a menu to see each plug and open the app.
-M18. Build with GitHub Actions. Windows on every push to main, macOS only when a tag is created, to limit the cost.
+M18 (done). Build with GitHub Actions. Windows on every push to main, macOS only when a tag is created, to limit the cost.
 M19. In Windows (unsure about MacOS) there is no icon for the application (in the task bar)
 
 ## Milestone designs
@@ -1437,7 +1437,7 @@ On a Mac:
 
 ### M18: build with GitHub Actions
 
-**Status:** written, but not run on GitHub yet. The Linux job's steps were run on Ubuntu, and its Windows file on this PC. The macOS steps need a Mac, so the first tag is their first test.
+**Status:** done. v0.1.0 was the first release. Opening the Mac app on a real Mac is still to do, with M10.
 
 #### What runs when
 
@@ -1471,6 +1471,7 @@ A free account includes $12 a month, which is about 190 minutes of macOS if used
 - The Windows programs are built on Linux, which is cheaper and works as they don't need cgo. Only the tests of the Windows parts need Windows.
 - A newer push to `main` cancels an older build that is still running. Tags are never cancelled.
 - Files from builds are deleted after 7 days, except those in a release, as storage is limited too.
+- A free account has 500 MB for the files of all private repositories together. When it's full, uploading fails, and so does the build. Files in releases don't count.
 
 Prices are on [GitHub's page](https://docs.github.com/en/billing/reference/actions-runner-pricing).
 
@@ -1514,10 +1515,10 @@ Only the release job may write to the repository. The Go version comes from the 
 
 #### Done when
 
-- [ ] A push to `main` tests and builds Windows, and starts no macOS job.
+- [x] A push to `main` tests and builds Windows, and starts no macOS job.
 - [ ] Starting a build by hand starts no macOS job.
-- [ ] A tag makes a release with both files.
+- [x] A tag makes a release with both files.
 - [ ] With a failing test, a tag starts no macOS job and makes no release.
-- [ ] The Windows file from a release runs on this PC and shows the right version.
+- [x] The Windows file from a release runs on this PC and shows the right version.
 - [ ] The Mac file opens on a real Mac and finds the plugs.
-- [ ] The cost of one release is noted here.
+- [x] The cost of one release is noted here: about $0.15 for v0.1.0, of which $0.12 for 2 minutes of macOS.
