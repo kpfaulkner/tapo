@@ -40,18 +40,19 @@ const (
 	barCost
 )
 
-// plugColours are given to plugs in the order they were first seen. Neighbours
-// were checked to be distinct on the app's background, also for colour-blind
+// plugColours are given to plugs in the order they were first seen. Any two of
+// them must be easy to tell apart, as lines cross and any plugs can be hidden.
+// So they differ in lightness as well as in hue, which also helps colour-blind
 // people. More colours could not be told apart.
 var plugColours = []color.Color{
 	color.RGBA{R: 0x33, G: 0x8c, B: 0xed, A: 0xff}, // blue
-	color.RGBA{R: 0xe7, G: 0x66, B: 0x24, A: 0xff}, // orange
-	color.RGBA{R: 0x00, G: 0xa8, B: 0x88, A: 0xff}, // aqua
-	color.RGBA{R: 0xd2, G: 0x8e, B: 0x05, A: 0xff}, // yellow
-	color.RGBA{R: 0xe2, G: 0x4d, B: 0x8b, A: 0xff}, // magenta
-	color.RGBA{R: 0x0a, G: 0xac, B: 0x23, A: 0xff}, // green
-	color.RGBA{R: 0x98, G: 0x87, B: 0xef, A: 0xff}, // violet
-	color.RGBA{R: 0xeb, G: 0x62, B: 0x63, A: 0xff}, // red
+	color.RGBA{R: 0xf0, G: 0x80, B: 0x30, A: 0xff}, // orange
+	color.RGBA{R: 0x72, G: 0xea, B: 0xf0, A: 0xff}, // light cyan
+	color.RGBA{R: 0xd4, G: 0x20, B: 0x9a, A: 0xff}, // magenta
+	color.RGBA{R: 0xf2, G: 0xe5, B: 0x2a, A: 0xff}, // yellow
+	color.RGBA{R: 0x2f, G: 0xb5, B: 0x67, A: 0xff}, // green
+	color.RGBA{R: 0xf0, G: 0x90, B: 0xd0, A: 0xff}, // pink
+	color.RGBA{R: 0x8a, G: 0x6a, B: 0x1e, A: 0xff}, // brown
 }
 
 // The plugs beyond those are added up, under this key and colour.
@@ -68,7 +69,7 @@ type Graphs struct {
 	root, filters        *ui.Container
 	plugs                *ui.DropdownCombo
 	problem              *ui.Label
-	figures              [3]figure
+	figures              [4]figure // any that are not needed are empty, at the end
 	times                *ui.Label // what the graphs cover, unless they end now
 	powerChart, barChart *chart.Chart
 	legend               *chart.Legend
@@ -268,43 +269,9 @@ func (g *Graphs) zoomOnDrag(c *chart.Chart, slots func() ([]graph.Point, time.Du
 	})
 }
 
+// updateFigures shows figures for the times in the graphs, and the power now if
+// those include now. The average only counts the time with readings.
 func (g *Graphs) updateFigures() {
-	if !g.shown.ShowsNow() || g.compares() {
-		g.sumFigures()
-		return
-	}
-	var watts float64
-	var today, month int
-	live, counted := false, false
-	for _, s := range g.latest {
-		if g.single() && s.Info.MAC != g.choice {
-			continue
-		}
-		if s.Err == nil {
-			live = true
-			watts += s.Reading.PowerWatts()
-		}
-		if u := s.Reading.Usage; u != nil {
-			counted = true
-			today += u.TodayWh
-			month += u.MonthWh
-		}
-	}
-	power, todayText, monthText := noValue, noValue, noValue
-	if live {
-		power = formatWatts(watts)
-	}
-	if counted {
-		todayText, monthText = formatEnergy(today), formatEnergy(month)
-	}
-	g.figures[0].set("Power now", power)
-	g.figures[1].set("Today", todayText)
-	g.figures[2].set("This month", monthText)
-}
-
-// sumFigures shows figures for the times in the graphs. The average only counts
-// the time with readings.
-func (g *Graphs) sumFigures() {
 	var other graph.Data
 	if g.compares() {
 		other = g.before
@@ -329,13 +296,36 @@ func (g *Graphs) sumFigures() {
 			costName += ", " + formatChange(now.dollars, was.dollars, sure, formatCost)
 		}
 	}
-	g.figures[0].set(powerName, power)
-	g.figures[1].set(energyName, energy)
+	texts := [][2]string{{powerName, power}, {energyName, energy}}
 	if g.data.Priced {
-		g.figures[2].set(costName, cost)
-	} else {
-		g.figures[2].set("", "")
+		texts = append(texts, [2]string{costName, cost})
 	}
+	if g.shown.ShowsNow() {
+		texts = append(texts, [2]string{"Power now", g.powerNow()})
+	}
+	for i, f := range g.figures {
+		if i < len(texts) {
+			f.set(texts[i][0], texts[i][1])
+		} else {
+			f.set("", "")
+		}
+	}
+}
+
+// powerNow returns the latest power of the chosen plugs.
+func (g *Graphs) powerNow() string {
+	var watts float64
+	live := false
+	for _, s := range g.latest {
+		if s.Err == nil && (!g.single() || s.Info.MAC == g.choice) {
+			live = true
+			watts += s.Reading.PowerWatts()
+		}
+	}
+	if !live {
+		return noValue
+	}
+	return formatWatts(watts)
 }
 
 // sums is what the chosen plugs used in a graph.

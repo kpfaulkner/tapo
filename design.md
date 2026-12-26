@@ -216,7 +216,7 @@ A Graphs tab beside the existing table, with dropdowns for the time range and fo
 | Power graph | Line of average power (W) | Line of combined power (W) |
 | Energy graph | Bars of energy used (kWh) | Bars of combined energy (kWh) |
 
-The figures always show now, today and this month. The time range only changes the graphs.
+The figures always showed now, today and this month. Since M21 they are for the times in the graphs (see there).
 
 #### Structure
 
@@ -478,7 +478,7 @@ The primary key of `price` is `list_id`, `weekend` and `start_minute`.
 | Combined | All plugs added up, which is what "All plugs" showed before |
 | A single plug | That plug, as before |
 
-The time range and the energy or cost switch work with all three. The figures at the top (power now, today, this month) are totals for both All plugs and Combined.
+The time range and the energy or cost switch work with all three. The figures at the top are totals for both All plugs and Combined.
 
 #### All plugs
 
@@ -504,13 +504,13 @@ One box lists every plug shown at that time, highest first, with its colour mark
 
 | Order | Colour | Order | Colour |
 | --- | --- | --- | --- |
-| 1 | `#338ced` blue | 5 | `#e24d8b` magenta |
-| 2 | `#e76624` orange | 6 | `#0aac23` green |
-| 3 | `#00a888` aqua | 7 | `#9887ef` violet |
-| 4 | `#d28e05` yellow | 8 | `#eb6263` red |
+| 1 | `#338ced` blue | 5 | `#f2e52a` yellow |
+| 2 | `#f08030` orange | 6 | `#2fb567` green |
+| 3 | `#72eaf0` light cyan | 7 | `#f090d0` pink |
+| 4 | `#d4209a` magenta | 8 | `#8a6a1e` brown |
 
 - Colours are given out in the order plugs were first recorded, so a plug keeps its colour when others are hidden, renamed or added.
-- Neighbours in this order were checked for contrast on the app's background and for colour blindness. Not every pair can be, orange and yellow above all, which is why names are always shown as well.
+- Every pair was checked, not only neighbours, for full colour vision and for red-green colour blindness, and each colour for contrast on the app's background. They differ in lightness as well as in hue. The first set was only checked for neighbours, and its aqua and green were hard to tell apart. Names are always shown as well.
 - There are no more than 8 colours, as more can't be told apart. From the 9th plug on, plugs are added up as a grey "Other plugs", and can still be chosen on their own.
 - Combined and single plugs keep the current single colour.
 
@@ -981,15 +981,16 @@ The ranges in the dropdown end now and keep moving, as before. After a zoom or a
 
 #### The figures at the top
 
-"Power now", "Today" and "This month" have nothing to do with times in the past. After a zoom or a move they change to:
+They are for the times in the graphs. At first this was only so after a zoom or a move. Since M21 it always is:
 
 | Figure | Meaning |
 | --- | --- |
 | Average power | Over the time with readings |
 | Energy used | The bars added up. If recording stopped partway, use is spread over the gap (M6), also when the range starts or ends inside it. |
 | Cost | The same. Left out if there are no prices. |
+| Power now | The latest reading. Only for the ranges that include now, not after a zoom or a move. |
 
-They are for the plugs chosen in the dropdown. Hidden plugs are still counted, as in the figures now. Reset brings the usual figures back.
+They are for the plugs chosen in the dropdown. Hidden plugs are still counted.
 
 "Total cost so far" starts from zero at the beginning of the range.
 
@@ -1698,8 +1699,10 @@ It still starts with Last 24 hours.
 
 | Range | Figures |
 | --- | --- |
-| Today | Power now, Today, This month, as for the ranges that end now |
-| Yesterday | Average power, Energy used and Cost of that day, as after a zoom |
+| Yesterday, or after a zoom or a move | Average power, Energy used and Cost of the times in the graphs |
+| All others, including Today | The same, and Power now |
+
+Ranges that include now used to show Power now, Today and This month, whatever the range was. So "Last 7 days" never said what those days used, and the figures seemed to change for no reason. The energy today is now one click away, and this month is still in the table of plugs.
 
 #### Moving and comparing
 

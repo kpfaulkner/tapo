@@ -38,7 +38,7 @@ func TestZoomAndMove(t *testing.T) {
 	g.view.Range = graph.LastWeek
 	h.SetContent(g.Widget())
 	g.SetActive(true)
-	wantTexts(t, h, "Power now", "This month")
+	wantTexts(t, h, "Average power", "Energy used", "Power now")
 	enabled := func(earlier, later, back, reset bool) {
 		t.Helper()
 		h.Step()
@@ -67,7 +67,7 @@ func TestZoomAndMove(t *testing.T) {
 	h.ReleaseMouse(render.MouseLeft).Step()
 	yesterday := time.Date(y, m, d-1, 0, 0, 0, 0, time.Local)
 	wantTexts(t, h, yesterday.Format("Mon 2 Jan 2006"), "Average power", "60.0 W", "Energy used", "1.440 kWh")
-	if h.Frame().HasText("This month") || h.Frame().HasText("Cost") {
+	if h.Frame().HasText("Power now") || h.Frame().HasText("Cost") {
 		t.Errorf("texts %q", h.Frame().Texts())
 	}
 	if g.data.BarStep != time.Hour || len(g.bars) < 23 {
@@ -100,6 +100,9 @@ func TestZoomAndMove(t *testing.T) {
 	enabled(true, false, false, false)
 	choose(t, h, "Today", "Yesterday")
 	wantTexts(t, h, "Average power", "1.440 kWh", yesterday.Format("Mon 2 Jan 2006"))
+	if h.Frame().HasText("Power now") {
+		t.Error("the power now is shown for yesterday")
+	}
 	enabled(true, true, false, false)
 	inside(t, h, 1100)
 	click(t, h, "Later")

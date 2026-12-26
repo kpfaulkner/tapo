@@ -168,7 +168,8 @@ func TestCompare(t *testing.T) {
 	// All plugs has no comparison.
 	click(t, h, "Reset")
 	h.Step()
-	wantTexts(t, h, "Week before")
+	wantTexts(t, h, "Week before", "Power now")
+	inside(t, h, 960)
 	choose(t, h, "Heater", "All plugs")
 	wantTexts(t, h, "No comparison", "Power now")
 	if g.compare != graph.NotBack || slices.ContainsFunc(h.Frame().Texts(), func(s string) bool { return strings.HasPrefix(s, "Week") }) {

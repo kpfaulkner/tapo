@@ -45,7 +45,7 @@ func TestGraphs(t *testing.T) {
 	g.Refresh()
 	// Both have the same name, so the address tells them apart. Each uses 100 W, so
 	// that is the top of the axis.
-	wantTexts(t, h, "107.4 W", "0.62 kWh", "18.00 kWh", "Lamp (a)", "Lamp (b)", "100")
+	wantTexts(t, h, "200.0 W", "107.4 W", "Lamp (a)", "Lamp (b)", "100")
 	if h.Frame().HasText("No readings in this period") {
 		t.Error("charts are empty")
 	}
@@ -72,7 +72,7 @@ func TestGraphs(t *testing.T) {
 		t.Error("the legend shows for Combined")
 	}
 	choose("Lamp (a)")
-	wantTexts(t, h, "Lamp (a)", "7.4 W", "0.12 kWh", "9.00 kWh", "100")
+	wantTexts(t, h, "Lamp (a)", "100.0 W", "7.4 W", "100")
 
 	// Hidden plugs stay hidden when coming back.
 	choose("All plugs")

@@ -558,7 +558,7 @@ A `View` says which times the graphs show:
 |---|---|
 | `View.Zoom` | A view of the times dragged over, widened to whole bars. At least 10 minutes |
 | `View.Earlier`, `View.Later` | The same length just before or after |
-| `View.WholeDay`, `View.ShowsNow` | Whether it is Today or Yesterday, and whether it is a `Range` that includes now, for the figures at the top |
+| `View.WholeDay`, `View.ShowsNow` | Whether it is Today or Yesterday, and whether it is a `Range` that includes now, for the figure with the power now |
 | `View.HasEarlier`, `View.HasLater` | Whether those buttons make sense |
 | `View.layout` | The empty points and bars to fill |
 
@@ -828,6 +828,7 @@ The counter matters because loads can finish out of order. Without it, an old re
 Other parts worth knowing:
 
 - `lines` decides what to draw: each plug, all combined, or a single one. Plugs get their colours in the order in which they were first seen, so a colour never moves to another plug. After 8 plugs, the rest are combined as "Other plugs".
+- `updateFigures` shows the average power, energy and cost of the times in the graphs, and the power now if they include now.
 - `Graphs.past` holds earlier views for the Back button.
 - New data that arrives while the user is dragging across a chart is not shown until the drag ends (`missed`).
 - `originText` and `originNote` (in `origin.go`) say how much of a bar or a period was not recorded as it happened.
