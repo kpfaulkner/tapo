@@ -26,12 +26,13 @@ const (
 	combined = "combined" // added up
 )
 
-// What the line graph can show, in the order of its dropdown. All but the first
+// What the line graph can show, in the order of its dropdown. The costs
 // need prices.
 const (
-	linePower = iota
-	lineCost  // per hour
-	lineTotal // cost since the start of the graph
+	linePower = iota // average
+	linePeak         // the highest minute
+	lineCost         // per hour
+	lineTotal        // cost since the start of the graph
 )
 
 // What the bars can show, in the same way.
@@ -43,7 +44,7 @@ const (
 // plugColours are given to plugs in the order they were first seen. Any two of
 // them must be easy to tell apart, as lines cross and any plugs can be hidden.
 // So they differ in lightness as well as in hue, which also helps colour-blind
-// people. More colours could not be told apart.
+// people. More colours could not be told apart, so there are graph.Separate.
 var plugColours = []color.Color{
 	color.RGBA{R: 0x33, G: 0x8c, B: 0xed, A: 0xff}, // blue
 	color.RGBA{R: 0xf0, G: 0x80, B: 0x30, A: 0xff}, // orange
@@ -148,7 +149,7 @@ func NewGraphs(app *ui.App, source GraphSource) *Graphs {
 	g.powerTitle = newGraphTitle(func(i int) {
 		g.lineChoice = i
 		g.draw()
-	}, "Average power (W)", "Cost (cents per hour)", "Total cost so far ($)")
+	}, "Average power (W)", "Peak power (W)", "Cost (cents per hour)", "Total cost so far ($)")
 	g.barTitle = newGraphTitle(func(i int) {
 		g.barChoice = i
 		g.draw()
@@ -483,7 +484,7 @@ type line struct {
 func (g *Graphs) lines(d graph.Data) []line {
 	plugs := d.Plugs
 	if g.choice == combined && len(plugs) > 0 {
-		return []line{{Series: graph.Combine(plugs)}}
+		return []line{{Series: d.Combined()}}
 	}
 	var out []line
 	for i, p := range plugs {
@@ -497,7 +498,7 @@ func (g *Graphs) lines(d graph.Data) []line {
 		}
 	}
 	if len(plugs) > len(plugColours) {
-		out = append(out, line{Series: graph.Combine(plugs[len(plugColours):]),
+		out = append(out, line{Series: d.Rest(),
 			key: otherPlugs, name: "Other plugs", colour: otherColour})
 	}
 	return out
@@ -524,7 +525,10 @@ func (g *Graphs) draw() {
 	problem := ""
 	lineShows, barShows := g.lineChoice, g.barChoice
 	if !g.data.Priced {
-		lineShows, barShows = linePower, barEnergy
+		barShows = barEnergy
+		if lineShows != linePeak {
+			lineShows = linePower
+		}
 	}
 	if (lineShows != g.lineChoice || barShows != g.barChoice) && len(lines) > 0 {
 		problem = "There are no prices yet, so costs can't be shown. Enter them in the Costs tab."
@@ -561,7 +565,11 @@ func (g *Graphs) draw() {
 	}
 	total := graph.Combine(all)
 	g.points, g.bars = total.Power, total.Energy
-	g.powerChart.Show(slots(g.points, g.data.Step, powerName), powers, power(total), empty)
+	totals := power(total)
+	if lineShows == linePeak {
+		totals = nil // the peaks are at different times, so they don't add up
+	}
+	g.powerChart.Show(slots(g.points, g.data.Step, powerName), powers, totals, empty)
 	g.showNotes(marked...)
 	g.barChart.Show(slots(g.bars, g.data.BarStep, energyName), uses, used(total), empty)
 }
@@ -571,9 +579,22 @@ func powerValues(d graph.Data, s graph.Series, shows int) []chart.Value {
 	if shows == lineTotal {
 		return values(s.CostSoFar, func(i int) string { return formatCost(s.CostSoFar[i].Value) + " so far" })
 	}
-	out := values(s.Power, func(i int) string { return formatWatts(s.Power[i].Value) })
+	out := values(s.Power, func(i int) string {
+		average, peak := formatWatts(s.Power[i].Value), formatWatts(s.Power[i].Peak)
+		switch {
+		case shows == lineCost || s.Power[i].Peak == 0 || average == peak:
+			return average
+		case shows == linePeak:
+			return "peak " + peak + ", average " + average
+		}
+		return average + " average, peak " + peak
+	})
 	for i := range out {
 		out[i].Dashed = s.Power[i].FromPlug
+		if shows == linePeak {
+			out[i].Value = s.Power[i].Peak
+			continue
+		}
 		if !d.Priced {
 			continue
 		}
@@ -651,11 +672,19 @@ func (g *Graphs) showDevices(devices []store.Device) {
 }
 
 // powerName and energyName name one point or bar in a graph of the given length.
-func powerName(p graph.Point, _, length time.Duration) string {
+func powerName(p graph.Point, step, length time.Duration) string {
 	if length <= 2*time.Hour {
-		return p.Start.Format("15:04")
+		return p.Start.Format("15:04") + untilText(p, step)
 	}
-	return p.Start.Format("Mon 2 Jan 15:04")
+	return p.Start.Format("Mon 2 Jan 15:04") + untilText(p, step)
+}
+
+// untilText says when a point ends, unless it is a single minute.
+func untilText(p graph.Point, step time.Duration) string {
+	if step <= time.Minute {
+		return ""
+	}
+	return " to " + graph.Next(p.Start, step).Format("15:04")
 }
 
 func energyName(p graph.Point, step, length time.Duration) string {

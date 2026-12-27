@@ -15,7 +15,8 @@ import (
 // Source is where the readings come from. *store.Store is one.
 type Source interface {
 	Devices(ctx context.Context) ([]store.Device, error)
-	Power(ctx context.Context, mac string, from, to time.Time, step time.Duration) (map[int]float64, error)
+	Power(ctx context.Context, mac string, from, to time.Time, step time.Duration) (map[int]store.Power, error)
+	PeakTogether(ctx context.Context, macs []string, from, to time.Time, step time.Duration) (map[int]float64, error)
 	Totals(ctx context.Context, mac string, from, to time.Time, fn func(store.Total)) error
 	First(ctx context.Context) (time.Time, error)
 	Hours(ctx context.Context, mac string, from time.Time) ([]store.Hour, error)
@@ -74,7 +75,14 @@ type Point struct {
 	// FromPlug is for power that was not recorded, but comes from the plug's own
 	// history: what it measured every PowerStep, rather than an average.
 	FromPlug bool
+	// Peak is the highest power during the period, of any whole minute or in the
+	// plug's own history. Only power has it. It is 0 if it is not known, as for
+	// plugs that were added up by Combine.
+	Peak float64
 }
+
+// Separate is how many plugs the graphs show on their own. Any more are added up.
+const Separate = 8
 
 // Series is what the graphs show of one plug, or of several combined.
 type Series struct {
@@ -107,6 +115,21 @@ type Data struct {
 	Step, BarStep time.Duration // the length of each point and bar
 	First         time.Time     // the first reading there is, or zero
 	From, To      time.Time     // what the bars cover, without the time after now
+
+	peaks, restPeaks []Point // for Combined and Rest, or empty if not known
+}
+
+// Combined adds up all plugs.
+func (d Data) Combined() Series { return withPeaks(Combine(d.Plugs), d.peaks) }
+
+// Rest adds up the plugs after the first Separate.
+func (d Data) Rest() Series { return withPeaks(Combine(d.Plugs[Separate:]), d.restPeaks) }
+
+func withPeaks(s Series, peaks []Point) Series {
+	for i, p := range peaks {
+		s.Power[i].Peak = p.Peak
+	}
+	return s
 }
 
 // Load reads the data in the view for every plug. Hours and days are those of now's time
@@ -138,7 +161,32 @@ func Load(ctx context.Context, src Source, v View, now time.Time) (Data, error) 
 		}
 		d.Plugs = append(d.Plugs, s)
 	}
-	return d, nil
+	err = d.loadPeaks(func(macs []string, sum []Point) error {
+		return loadPeaks(ctx, src, macs, detail.step, end, sum)
+	})
+	return d, err
+}
+
+// loadPeaks finds the peaks of plugs that are added up. load does so for some of
+// them, given their combined power.
+func (d *Data) loadPeaks(load func(macs []string, sum []Point) error) error {
+	find := func(plugs []Series) ([]Point, error) {
+		sum := Combine(plugs).Power
+		if len(plugs) < 2 {
+			return sum, nil // Combine keeps the peaks of a single one
+		}
+		var macs []string
+		for _, p := range plugs {
+			macs = append(macs, p.Device.MAC)
+		}
+		return sum, load(macs, sum)
+	}
+	var err error
+	if d.peaks, err = find(d.Plugs); err != nil || len(d.Plugs) <= Separate {
+		return err
+	}
+	d.restPeaks, err = find(d.Plugs[Separate:])
+	return err
 }
 
 // averagePrices returns the average price in dollars during each point of the
@@ -168,9 +216,9 @@ func loadPower(ctx context.Context, src Source, mac string, step time.Duration, 
 	if err != nil {
 		return err
 	}
-	for i, mw := range power {
+	for i, p := range power {
 		if i < len(points) {
-			points[i].Value, points[i].OK = mw/1000, true
+			points[i].Value, points[i].Peak, points[i].OK = p.Average/1000, p.Peak/1000, true
 		}
 	}
 
@@ -183,15 +231,67 @@ func loadPower(ctx context.Context, src Source, mac string, step time.Duration, 
 		if !p.OK {
 			continue
 		}
-		// It is taken to last until the next one, which can be several points.
-		for t := p.At; t.Before(p.At.Add(plug.PowerStep)) && t.Before(end); t = t.Add(min(step, plug.PowerStep)) {
-			i := periodAt(points, t)
-			if i < 0 || !t.Before(points[i].Start.Add(step)) || points[i].OK && !points[i].FromPlug {
-				continue
+		eachPoint(points, step, p.At, end, func(i int) {
+			if points[i].OK && !points[i].FromPlug {
+				return
 			}
+			watts := float64(p.Watts)
 			counts[i]++
-			points[i].Value += (float64(p.Watts) - points[i].Value) / float64(counts[i])
+			points[i].Value += (watts - points[i].Value) / float64(counts[i])
+			points[i].Peak = max(points[i].Peak, watts)
 			points[i].OK, points[i].FromPlug = true, true
+		})
+	}
+	return nil
+}
+
+// eachPoint calls fn with the points for which a plug remembers its power at a time.
+// It is taken to last until the next one, which can be several points.
+func eachPoint(points []Point, step time.Duration, at, end time.Time, fn func(i int)) {
+	for t := at; t.Before(at.Add(plug.PowerStep)) && t.Before(end); t = t.Add(min(step, plug.PowerStep)) {
+		if i := periodAt(points, t); i >= 0 && t.Before(points[i].Start.Add(step)) {
+			fn(i)
+		}
+	}
+}
+
+// loadPeaks fills in the peaks of several plugs together, given their combined
+// power.
+func loadPeaks(ctx context.Context, src Source, macs []string, step time.Duration, end time.Time, sum []Point) error {
+	from := sum[0].Start
+	peaks, err := src.PeakTogether(ctx, macs, from, end, step)
+	if err != nil {
+		return err
+	}
+	for i, mw := range peaks {
+		if i < len(sum) {
+			sum[i].Peak = mw / 1000
+		}
+	}
+
+	remembered := map[time.Time]float64{} // all plugs added up
+	for _, mac := range macs {
+		power, err := src.GapPower(ctx, mac, from.Add(1-plug.PowerStep), end)
+		if err != nil {
+			return err
+		}
+		for _, p := range power {
+			if p.OK {
+				remembered[p.At] += float64(p.Watts)
+			}
+		}
+	}
+	for at, watts := range remembered {
+		eachPoint(sum, step, at, end, func(i int) {
+			if sum[i].FromPlug {
+				sum[i].Peak = max(sum[i].Peak, watts)
+			}
+		})
+	}
+	// Plugs can have readings at different times. The peak is never below the average.
+	for i, p := range sum {
+		if p.OK {
+			sum[i].Peak = max(p.Peak, p.Value)
 		}
 	}
 	return nil
@@ -255,7 +355,7 @@ func periodAt(points []Point, at time.Time) int {
 }
 
 // Combine adds up plugs from the same Data. A period has a value if any of them
-// has one.
+// has one. It can't tell the peak of several, as each has its own at another time.
 func Combine(plugs []Series) Series {
 	add := func(points func(Series) []Point) []Point {
 		var sum []Point
@@ -268,6 +368,7 @@ func Combine(plugs []Series) Series {
 				sum[i].Value += v.Value
 				sum[i].OK = sum[i].OK || v.OK
 				sum[i].FromPlug = sum[i].FromPlug || v.FromPlug
+				sum[i].Peak = 0
 			}
 		}
 		return sum

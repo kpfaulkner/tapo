@@ -84,7 +84,7 @@ func (c *Chart) Widget() ui.Widget { return c.canvas }
 
 // Show replaces the data. Lines are drawn over each other and bars
 // are stacked, the first series at the bottom. total is shown when hovering if
-// there are several series. empty is shown if there are no values.
+// there are several series, unless it is nil. empty is shown if there are no values.
 func (c *Chart) Show(slots []Slot, series []Series, total []Value, empty string) {
 	c.slots, c.series, c.total, c.empty = slots, series, total, empty
 	c.before, c.marks = nil, nil
@@ -465,7 +465,9 @@ func (c *Chart) drawTooltip(cv render.Canvas, p plot, i int) {
 	for _, s := range order {
 		rows = append(rows, row{mark: c.colour(s), name: s.Name, value: valueText(s.Values[i])})
 	}
-	rows = append(rows, row{name: "Total", value: valueText(c.total[i])})
+	if c.total != nil {
+		rows = append(rows, row{name: "Total", value: valueText(c.total[i])})
+	}
 	c.drawRows(cv, p, i, append(rows, c.markRows(cv, i)...))
 }
 

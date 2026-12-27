@@ -221,3 +221,69 @@ func TestPowerFromThePlugIsMarked(t *testing.T) {
 		t.Errorf("without prices: %+v", v)
 	}
 }
+
+func TestPeakPower(t *testing.T) {
+	if len(plugColours) != graph.Separate {
+		t.Errorf("%d colours for %d plugs", len(plugColours), graph.Separate)
+	}
+	db, err := store.Open(filepath.Join(t.TempDir(), "tapo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	// Both use 100 W in each half hour yesterday, apart from 10 minutes at another
+	// time.
+	y, m, d := time.Now().Date()
+	start := time.Date(y, m, d-1, 0, 0, 0, 0, time.Local)
+	for i := range 24 * 60 {
+		for n, mac := range []string{"a", "b"} {
+			watts := 100
+			if i%30/10 == n {
+				watts = 1000 * (n + 1)
+			}
+			r := store.Minute{Start: start.Add(time.Duration(i) * time.Minute), Samples: 1, PowerAvgMilliwatts: watts * 1000, TodayWh: new(0)}
+			if err := db.Save(t.Context(), store.Device{MAC: mac, Name: "Plug " + mac}, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	h := guitest.New(960, 680)
+	g := NewGraphs(h.App, db)
+	g.view.Range = graph.LastWeek
+	h.SetContent(g.Widget())
+	g.SetActive(true)
+	h.Step()
+	noon := start.Add(12 * time.Hour)
+	hover := func() {
+		t.Helper()
+		h.MoveMouse(2, 2)
+		b := g.powerChart.Widget().Bounds()
+		name := noon.Format("Mon 2 Jan 15:04") + " to 12:30"
+		for x := b.X; x < b.X+b.W; x++ {
+			if h.MoveMouse(x, b.Center().Y).Step(); h.Frame().HasText(name) {
+				inside(t, h, 960)
+				return
+			}
+		}
+		t.Fatalf("no point named %q", name)
+	}
+	hover()
+	wantTexts(t, h, "400.0 W average, peak 1000.0 W", "733.3 W average, peak 2000.0 W", "Total", "1133.3 W")
+
+	h.MoveMouse(2, 2)
+	choose(t, h, "Average power (W)", "Peak power (W)") // which needs no prices
+	wantTexts(t, h, "Peak power (W)", "2000")
+	hover()
+	wantTexts(t, h, "peak 1000.0 W, average 400.0 W", "peak 2000.0 W, average 733.3 W")
+	if h.Frame().HasText("Total") {
+		t.Error("the peaks are added up")
+	}
+	h.MoveMouse(2, 2)
+	choose(t, h, "All plugs", "Combined")
+	hover()
+	wantTexts(t, h, "peak 2100.0 W, average 1133.3 W")
+	h.MoveMouse(2, 2)
+	choose(t, h, "Peak power (W)", "Average power (W)")
+	hover()
+	wantTexts(t, h, "1133.3 W average, peak 2100.0 W")
+}

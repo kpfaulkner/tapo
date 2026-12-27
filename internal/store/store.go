@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -357,12 +358,15 @@ func (s *Store) Devices(ctx context.Context) ([]Device, error) {
 	return out, rows.Err()
 }
 
-// Power returns the average power of a plug in milliwatts for each step between
-// two times, keyed by the number of steps after from. Steps without readings are
-// missing.
-func (s *Store) Power(ctx context.Context, mac string, from, to time.Time, step time.Duration) (map[int]float64, error) {
+// Power is what a plug drew during some time, in milliwatts. Peak is the highest
+// average of a minute.
+type Power struct{ Average, Peak float64 }
+
+// Power returns the power of a plug for each step between two times, keyed by the
+// number of steps after from. Steps without readings are missing.
+func (s *Store) Power(ctx context.Context, mac string, from, to time.Time, step time.Duration) (map[int]Power, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT (minute - ?1) / ?2 AS step, avg(power_avg_mw)
+		SELECT (minute - ?1) / ?2 AS step, avg(power_avg_mw), max(power_avg_mw)
 		FROM device CROSS JOIN reading ON reading.device_id = device.id
 		WHERE mac = ?3 AND minute >= ?1 AND minute < ?4
 		GROUP BY step`, from.Unix(), int64(step/time.Second), mac, to.Unix())
@@ -370,14 +374,44 @@ func (s *Store) Power(ctx context.Context, mac string, from, to time.Time, step 
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	out := map[int]Power{}
+	for rows.Next() {
+		var i int
+		var p Power
+		if err := rows.Scan(&i, &p.Average, &p.Peak); err != nil {
+			return nil, err
+		}
+		out[i] = p
+	}
+	return out, rows.Err()
+}
+
+// PeakTogether returns the highest power of several plugs added up, in the same way
+// as Power. That is not the sum of their peaks, which can be at different times.
+func (s *Store) PeakTogether(ctx context.Context, macs []string, from, to time.Time, step time.Duration) (map[int]float64, error) {
+	list, err := json.Marshal(macs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT (minute - ?1) / ?2 AS step, max(power) FROM (
+			SELECT minute, sum(power_avg_mw) AS power
+			FROM device CROSS JOIN reading ON reading.device_id = device.id
+			WHERE mac IN (SELECT value FROM json_each(?3)) AND minute >= ?1 AND minute < ?4
+			GROUP BY minute)
+		GROUP BY step`, from.Unix(), int64(step/time.Second), string(list), to.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
 	out := map[int]float64{}
 	for rows.Next() {
 		var i int
-		var power float64
-		if err := rows.Scan(&i, &power); err != nil {
+		var peak float64
+		if err := rows.Scan(&i, &peak); err != nil {
 			return nil, err
 		}
-		out[i] = power
+		out[i] = peak
 	}
 	return out, rows.Err()
 }

@@ -28,7 +28,8 @@ func TestNotes(t *testing.T) {
 	now := time.Now().Truncate(time.Minute)
 	for i := range 40 {
 		at := now.Add(time.Duration(i-40) * time.Minute)
-		for mac, watts := range map[string]int{"a": 10, "b": 100} {
+		for n, mac := range []string{"a", "b"} { // the first plug saved is the first line
+			watts := []int{10, 100}[n]
 			if err := db.Save(t.Context(), store.Device{MAC: mac, Name: "Plug " + mac},
 				store.Minute{Start: at, Samples: 1, PowerAvgMilliwatts: watts * 1000, TodayWh: new(i)}); err != nil {
 				t.Fatal(err)

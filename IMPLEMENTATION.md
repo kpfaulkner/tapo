@@ -469,7 +469,8 @@ The connection settings are in `dsn`:
 |---|---|
 | `Save` | Stores a minute, and merges it if part of that minute is already there |
 | `Minutes` | The raw minutes of a plug, for exports and alert rules |
-| `Power` | Average power for each step of a graph, averaged by SQLite |
+| `Power` | Average and peak power for each step of a graph, worked out by SQLite. The peak is the highest minute |
+| `PeakTogether` | The peak of several plugs added up |
 | `Totals` | The plug's daily totals, for energy and costs. Includes one reading before and one after the period, so that use across the edges can be worked out |
 | `MonthTotal` | The plug's own count for a month |
 | `First`, `Newest`, `LastReading` | How far the history goes |
@@ -586,7 +587,7 @@ Bars for days follow the local calendar, so a day can be 23 or 25 hours when day
 
 | Field of `Series` | Contents |
 |---|---|
-| `Power` | Average watts in each point. Points without readings get the plug's own history if there is any, and have `FromPlug` set |
+| `Power` | Average watts in each point, and the highest minute in `Peak`. Points without readings get the plug's own history if there is any, and have `FromPlug` set |
 | `Energy` | kWh in each bar |
 | `Cost` | Dollars in each bar |
 | `CostSoFar` | Dollars from the start of the graph until each point |
@@ -595,7 +596,7 @@ Bars for days follow the local calendar, so a day can be 23 or 25 hours when day
 
 Each value is a `Point` with a start time, a value and `OK`. `OK` is false if there are no readings. That makes a gap in the graph, which is not the same as zero.
 
-`Combine` adds up several plugs, for "Combined" and for totals.
+`Combine` adds up several plugs, for totals. It can't know their peak, as each plug has its own at another time. `Data.Combined` and `Data.Rest` (the plugs after the first `Separate`, which is 8) do have it, as `loadPeaks` asks the database for the highest minute of the sum.
 
 ### Periods, costs and comparisons
 
@@ -834,6 +835,7 @@ The counter matters because loads can finish out of order. Without it, an old re
 Other parts worth knowing:
 
 - `lines` decides what to draw: each plug, all combined, or a single one. Plugs get their colours in the order in which they were first seen, so a colour never moves to another plug. After 8 plugs, the rest are combined as "Other plugs".
+- `powerValues` turns a series into what the line graph shows: average power, peak power or a cost. With peaks there is no total for several plugs, as they are at different times.
 - `updateFigures` shows the average power, energy and cost of the times in the graphs, and the power now if they include now.
 - `Graphs.past` holds earlier views for the Back button.
 - New data that arrives while the user is dragging across a chart is not shown until the drag ends (`missed`).

@@ -40,6 +40,7 @@ M19 (done). In Windows (unsure about MacOS) there is no icon for the application
 M20 (done). When app loads it checks the database and any timeframes where data is missing for a tapo device, it queries the device for historical information (hour by hour). I want to be able to use this to catch missing data when application is not running. 
 M21 (done). In the time dropdown of the graphs, add "Today" and "Yesterday", from 00:00 to 23:59 of those days.
 M22 (done). Click on a line in the graph to add a note at that time, to help narrow down what was happening at that point.
+M23 (done). Show the peak power in the line graph as well as the average, as short spikes look lower in longer ranges.
 
 ## Milestone designs
 
@@ -1786,3 +1787,28 @@ The **Notes** tab lists all notes, newest first.
 - [x] They can be changed and deleted.
 - [x] A problem with saving is shown, and what was written is kept.
 - [x] All notes are in a list, which can be searched and leads to the graph.
+
+### M23: peak power in the graphs
+
+**Status:** done. Tested with made-up readings, and with a copy of the real ones.
+
+A point of the line graph is an average, and covers more time in a longer range: 5 minutes in 24 hours, but 30 minutes in 7 days and 2 hours in 30 days. So a short spike looks lower in a longer range. A washing machine that heated at 2160 W for 23 minutes showed as 2163 W in 24 hours, and as 979 W in 7 days, below a garage that used 1540 W for hours.
+
+The average stays the usual choice, as it is what matters for energy and costs. The peak is shown as well:
+
+- **Pointing at the graph** shows both, such as "979.2 W average, peak 2170.8 W", and the time the point covers, such as "10:30 to 11:00". The peak is left out if it is the same as the average.
+- **Peak power (W)** in the dropdown of the line graph draws the peaks. It needs no prices.
+
+#### What the peak is
+
+- The highest **one-minute average** in the point. Shorter spikes within a minute don't show. So it is the same in every range, as long as the point includes that minute.
+- For times from the plug's own history, the highest of its measurements, 5 minutes apart.
+- **Combined:** the highest minute of all plugs added up. That is not the sum of their peaks, which can be at different times. For the same reason, there is no total under a list of peaks.
+- Energy and costs don't change. They come from the plug's own kWh count.
+
+#### Done when
+
+- [x] A short spike has the same peak in 24 hours, 7 days and 30 days.
+- [x] Pointing at the graph shows the average, the peak and the time covered.
+- [x] The peak of combined plugs is that of their sum.
+- [x] It also works for comparisons, the plug's own history and more than 8 plugs.

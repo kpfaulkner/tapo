@@ -133,9 +133,9 @@ func LoadBefore(ctx context.Context, src Source, v View, back Back, now time.Tim
 	bars, _ = earlierStarts(bars, back)
 	d := Data{Priced: len(book) > 0, PerKWh: averagePrices(book, earlier, detail.step, end),
 		Step: detail.step, BarStep: detail.barStep, From: bars[0].Start, To: end}
-	for _, device := range devices {
-		s := Series{Device: device, Power: slices.Clone(earlier), Energy: slices.Clone(bars)}
-		// The points are only evenly spaced between changes of daylight saving time.
+	// The points are only evenly spaced between changes of daylight saving time. This
+	// calls fn with each part of them, and its end.
+	parts := func(points []Point, fn func(part []Point, to time.Time) error) error {
 		for i := 0; i < len(earlier); {
 			if !ok[i] {
 				i++
@@ -149,15 +149,29 @@ func LoadBefore(ctx context.Context, src Source, v View, back Back, now time.Tim
 			if end.Before(to) {
 				to = end
 			}
-			if err := loadPower(ctx, src, device.MAC, detail.step, to, s.Power[i:i+n]); err != nil {
-				return Data{}, err
+			if err := fn(points[i:i+n], to); err != nil {
+				return err
 			}
 			i += n
+		}
+		return nil
+	}
+	for _, device := range devices {
+		s := Series{Device: device, Power: slices.Clone(earlier), Energy: slices.Clone(bars)}
+		if err := parts(s.Power, func(part []Point, to time.Time) error {
+			return loadPower(ctx, src, device.MAC, detail.step, to, part)
+		}); err != nil {
+			return Data{}, err
 		}
 		if err := loadUsage(ctx, src, book, end, &s); err != nil {
 			return Data{}, err
 		}
 		d.Plugs = append(d.Plugs, s)
 	}
-	return d, nil
+	err = d.loadPeaks(func(macs []string, sum []Point) error {
+		return parts(sum, func(part []Point, to time.Time) error {
+			return loadPeaks(ctx, src, macs, detail.step, to, part)
+		})
+	})
+	return d, err
 }

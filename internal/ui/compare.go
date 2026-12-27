@@ -139,7 +139,7 @@ func (g *Graphs) drawCompared(l line, lineShows, barShows int) {
 		}
 		c.ShowCompared(dated, s, other, empty)
 	}
-	format := []func(float64) string{linePower: formatWatts, lineCost: formatRate, lineTotal: formatCost}[lineShows]
+	format := []func(float64) string{linePower: formatWatts, linePeak: formatWatts, lineCost: formatRate, lineTotal: formatCost}[lineShows]
 	show(g.powerChart, l.Power, b.Power, g.data.Step, datedPowerName,
 		powerValues(g.data, l.Series, lineShows), powerValues(g.before, b.Series, lineShows), format)
 	marked := []noteLine{{b.Power, b.key}, {l.Power, l.key}}
@@ -153,8 +153,8 @@ func (g *Graphs) drawCompared(l line, lineShows, barShows int) {
 }
 
 // datedPowerName and datedEnergyName always have the date, as there are two.
-func datedPowerName(p graph.Point, _, _ time.Duration) string {
-	return p.Start.Format("Mon 2 Jan 2006 15:04")
+func datedPowerName(p graph.Point, step, _ time.Duration) string {
+	return p.Start.Format("Mon 2 Jan 2006 15:04") + untilText(p, step)
 }
 
 func datedEnergyName(p graph.Point, step, _ time.Duration) string {

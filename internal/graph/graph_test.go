@@ -286,3 +286,99 @@ func TestCosts(t *testing.T) {
 	}
 	want(t, "cost", pick(data, "a").Cost, map[time.Time]float64{at(18, 0, 0): friday, at(19, 0, 0): saturday, at(20, 0, 0): saturday, at(21, 0, 0): monday})
 }
+
+func wantPeaks(t *testing.T, name string, got []Point, peaksAt map[time.Time]float64) {
+	t.Helper()
+	peaks := slices.Clone(got)
+	for i := range peaks {
+		peaks[i].Value = peaks[i].Peak
+	}
+	want(t, "peak of "+name, peaks, peaksAt)
+}
+
+func TestPeaks(t *testing.T) {
+	// The washing machine heats for a part of the half hour, and the garage before it.
+	var readings []reading
+	for i := range 30 {
+		a, b := 100, 10
+		if i >= 20 {
+			a = 2200
+		} else if i < 10 {
+			b = 1500
+		}
+		readings = append(readings, reading{"a", at(24, 10, 30+i), a, 0}, reading{"b", at(24, 10, 30+i), b, 0})
+	}
+	d, a := load(t, "a", LastWeek, at(24, 16, 0), readings...)
+	point := at(24, 10, 30)
+	want(t, "average", a.Power, map[time.Time]float64{point: 800})
+	wantPeaks(t, "a", a.Power, map[time.Time]float64{point: 2200})
+	wantPeaks(t, "b", pick(d, "b").Power, map[time.Time]float64{point: 1500})
+	// Not 3700, as they were at different times.
+	wantPeaks(t, "combined", d.Combined().Power, map[time.Time]float64{point: 2210})
+	// Unknown without the readings.
+	wantPeaks(t, "added up", Combine(d.Plugs).Power, map[time.Time]float64{point: 0})
+	// It is the same in a shorter range.
+	_, a = load(t, "a", LastDay, at(24, 16, 0), readings...)
+	if p := a.Power[slices.IndexFunc(a.Power, func(p Point) bool { return p.Start.Equal(at(24, 10, 50)) })]; p.Value != 2200 || p.Peak != 2200 {
+		t.Errorf("in 24 hours: %+v", p)
+	}
+}
+
+func TestPeaksOfTheRest(t *testing.T) {
+	var readings []reading
+	for i := range Separate + 2 {
+		mac := string(rune('a' + i))
+		// Each has its peak in a minute of its own.
+		for m := range Separate + 2 {
+			watts := 10
+			if m == i {
+				watts = 1000 + i
+			}
+			readings = append(readings, reading{mac, at(24, 10, 30+m), watts, 0})
+		}
+	}
+	d, _ := load(t, "a", LastWeek, at(24, 16, 0), readings...)
+	point := at(24, 10, 30)
+	wantPeaks(t, "rest", d.Rest().Power, map[time.Time]float64{point: 1000 + Separate + 1 + 10})
+	wantPeaks(t, "combined", d.Combined().Power, map[time.Time]float64{point: 1000 + Separate + 1 + 10*(Separate+1)})
+}
+
+func TestPeaksInGapsAndBefore(t *testing.T) {
+	s := openStore(t)
+	for _, mac := range []string{"a", "b"} {
+		for _, m := range []time.Time{at(23, 9, 59), at(23, 12, 0)} {
+			if err := s.Save(t.Context(), store.Device{MAC: mac}, store.Minute{Start: m, Samples: 1, PowerAvgMilliwatts: 5000, TodayWh: new(1)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	gap := func(mac string, watts ...int) {
+		var power []store.PowerAt
+		for i, w := range watts {
+			power = append(power, store.PowerAt{At: at(23, 10, 5*i), Watts: w, OK: true})
+		}
+		if err := s.SaveGapPower(t.Context(), mac, power); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gap("a", 100, 900, 100)
+	gap("b", 700, 20, 20)
+	v := View{Range: LastWeek}
+	check := func(name string, d Data, day int) {
+		t.Helper()
+		first, last := at(day, 9, 30), at(day, 12, 0)
+		point := at(day, 10, 0)
+		wantPeaks(t, name+" a", pick(d, "a").Power, map[time.Time]float64{first: 5, point: 900, last: 5})
+		wantPeaks(t, name+" b", pick(d, "b").Power, map[time.Time]float64{first: 5, point: 700, last: 5})
+		wantPeaks(t, name+" combined", d.Combined().Power, map[time.Time]float64{first: 10, point: 920, last: 10})
+	}
+	d, err := Load(t.Context(), s, v, at(24, 16, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("now", d, 23)
+	if d, err = LoadBefore(t.Context(), s, v, WeekBack, at(31, 16, 0)); err != nil {
+		t.Fatal(err)
+	}
+	check("a week before", d, 23)
+}
