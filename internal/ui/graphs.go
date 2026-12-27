@@ -614,11 +614,13 @@ func values(points []graph.Point, text func(i int) string) []chart.Value {
 	return out
 }
 
-// name returns the name of a plug, with its MAC address if there is another with
-// the same name.
-func (g *Graphs) name(d store.Device) string {
+func (g *Graphs) name(d store.Device) string { return deviceName(g.devices, d) }
+
+// deviceName returns the name of a plug, with its MAC address if there is another
+// with the same name.
+func deviceName(devices []store.Device, d store.Device) string {
 	sameName := func(o store.Device) bool { return o.MAC != d.MAC && o.Name == d.Name }
-	if d.Name == "" || slices.ContainsFunc(g.devices, sameName) {
+	if d.Name == "" || slices.ContainsFunc(devices, sameName) {
 		return strings.TrimSpace(fmt.Sprintf("%s (%s)", d.Name, d.MAC))
 	}
 	return d.Name

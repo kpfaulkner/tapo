@@ -1757,18 +1757,26 @@ Click a line in the first graph to write down what was happening at that time, s
 
 A note at a time without readings is at the bottom of the graph.
 
+#### The list
+
+The **Notes** tab lists all notes, newest first.
+
+- **Search** looks in the text, the plug's name and the date. A note must have all of the words, in any order, such as "fridge dec". Capitals don't matter.
+- **Show in graph**, or a double-click, opens the graphs with the 2 hours before and after the note, and its plug if that wasn't showing. Back returns to the earlier times.
+- **Change or delete** opens the same dialog as in the graph.
+- A long note is shown in full below the table when it is selected.
+
 #### Structure
 
 | Part | Change |
 | --- | --- |
 | `internal/store` | The table `note`, in database version 12. So backups include the notes |
 | `internal/chart` | Marks on lines, and clicks |
-| `internal/ui` | Which notes belong where, and the dialog |
+| `internal/ui` | Which notes belong where, the dialog, and the list |
 
 #### Not included
 
 - Notes in the bar graph. A bar is a whole hour or day.
-- A list of all notes, or searching them.
 - Notes in the CSV export.
 
 #### Done when
@@ -1777,3 +1785,4 @@ A note at a time without readings is at the bottom of the graph.
 - [x] Notes stay with their time and plug in all ranges, and when combined or compared.
 - [x] They can be changed and deleted.
 - [x] A problem with saving is shown, and what was written is kept.
+- [x] All notes are in a list, which can be searched and leads to the graph.

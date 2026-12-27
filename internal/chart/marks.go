@@ -99,7 +99,7 @@ func (c *Chart) markRows(cv render.Canvas, slot int) []row {
 		if m.Slot != slot {
 			continue
 		}
-		for i, l := range wrap(m.Text, markTextWidth, width) {
+		for i, l := range Wrap(m.Text, markTextWidth, width) {
 			r := row{name: l, note: true}
 			if i == 0 {
 				r.mark = c.markColour(m)
@@ -110,9 +110,9 @@ func (c *Chart) markRows(cv render.Canvas, slot int) []row {
 	return out
 }
 
-// wrap divides text into lines that are at most max wide, between words if
+// Wrap divides text into lines that are at most max wide, between words if
 // possible.
-func wrap(text string, max float64, width func(string) float64) []string {
+func Wrap(text string, max float64, width func(string) float64) []string {
 	var out []string
 	line := ""
 	for _, word := range strings.Fields(text) {

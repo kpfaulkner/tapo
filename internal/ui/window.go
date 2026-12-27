@@ -60,6 +60,7 @@ type Window struct {
 	tabs    *ui.TabContainer
 	view    *View
 	graphs  *Graphs
+	notes   *NoteList
 	costs   *Costs
 	alerts  *Alerts
 	data    *Data
@@ -72,6 +73,10 @@ type Window struct {
 // NewWindow returns the content of the main window.
 func NewWindow(app *ui.App, o Options) *Window {
 	w := &Window{tabs: ui.NewTabContainer(), view: NewView(), graphs: NewGraphs(app, o.Source), note: o.Note}
+	w.notes = NewNoteList(app, o.Source, func(n store.Note) {
+		w.graphs.showNote(n)
+		w.tabs.Select(1)
+	})
 	w.costs = NewCosts(app, o.Source, func() {
 		showPrices(app, o.Source, func() {
 			app.SetContent(w.Widget())
@@ -127,13 +132,15 @@ func NewWindow(app *ui.App, o Options) *Window {
 
 	w.tabs.AddTab("Plugs", w.view.Widget())
 	w.tabs.AddTab("Graphs", w.graphs.Widget())
+	w.tabs.AddTab("Notes", w.notes.Widget())
 	w.tabs.AddTab("Costs", w.costs.Widget())
 	w.tabs.AddTab("Alerts", w.alerts.Widget())
 	w.tabs.AddTab("Data", w.data.Widget())
 	w.tabs.OnChange(func(i int) {
 		w.graphs.SetActive(i == 1)
-		w.costs.SetActive(i == 2)
-		w.alerts.SetActive(i == 3)
+		w.notes.SetActive(i == 2)
+		w.costs.SetActive(i == 3)
+		w.alerts.SetActive(i == 4)
 	})
 	return w
 }

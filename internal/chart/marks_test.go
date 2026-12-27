@@ -69,7 +69,7 @@ func TestWrap(t *testing.T) {
 		"a abcdefghijklm b":    {"a", "abcdefgh", "ijklm b"},
 		"abcdefgh  ijklmnop q": {"abcdefgh", "ijklmnop", "q"},
 	} {
-		if got := wrap(text, 8, width); !slices.Equal(got, want) {
+		if got := Wrap(text, 8, width); !slices.Equal(got, want) {
 			t.Errorf("%q: %q, want %q", text, got, want)
 		}
 	}

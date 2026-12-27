@@ -772,7 +772,7 @@ This is `internal/export`. `ToFile` writes one `Kind` (`Daily`, `Hourly` or `Rea
 
 ## 17. The user interface
 
-**In short:** The window has five tabs, and each has its own struct. Slow work, such as reading the database, always happens in the background, and the result is then handed back to the window. This keeps the window responsive.
+**In short:** The window has six tabs, and each has its own struct. Slow work, such as reading the database, always happens in the background, and the result is then handed back to the window. This keeps the window responsive.
 
 This is `internal/ui`, built with `guie`. `Window` in `window.go` holds the tabs:
 
@@ -780,6 +780,7 @@ This is `internal/ui`, built with `guie`. `Window` in `window.go` holds the tabs
 |---|---|---|---|
 | Plugs | `View` | `ui.go` | Total power, a table of plugs, and the main settings |
 | Graphs | `Graphs` | `graphs.go`, `compare.go`, `notes.go` | Power line and energy bars, and notes |
+| Notes | `NoteList` | `notelist.go` | All notes, and a search |
 | Costs | `Costs` | `costs.go`, `bill.go` | Use and cost for each plug, and the bill |
 | Alerts | `Alerts` | `alerts.go` | Rules, and past alerts |
 | Data | `Data` | `data.go` | Backups, restoring and export |
@@ -843,7 +844,8 @@ Notes are in `notes.go`:
 
 - `Refresh` reads all of them, as there are never many. `showNotes` then finds the line and slot of each, and passes them to the chart as marks. `noteLine` says which plug a line is about.
 - `clicked` gets a line and slot from the chart. It opens the note there, a menu if there are several, or a new note (`newNote`).
-- `noteForm` is the dialog. It is on top of the graphs, rather than in their place like the forms for prices and rules.
+- `openNote` opens the dialog, a `noteForm`, also for the Notes tab. It is on top of the graphs, rather than in their place like the forms for prices and rules.
+- `showNote` shows the time around a note that was chosen in the Notes tab. `NoteList` has all notes in memory, so `fill` searches them without reading the database.
 
 ### Prices
 

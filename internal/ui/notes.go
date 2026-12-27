@@ -107,6 +107,28 @@ func (g *Graphs) clicked(series, slot int, at geom.Point) {
 	}
 }
 
+// aroundNote is how much of the graph shows before and after a note from the list.
+const aroundNote = 2 * time.Hour
+
+// showNote shows the time around a note, and its plug if that isn't showing.
+func (g *Graphs) showNote(n store.Note) {
+	if n.MAC != "" && g.single() && g.choice != n.MAC {
+		g.choice = n.MAC
+		g.showDevices(g.devices)
+	}
+	delete(g.hidden, n.MAC)
+	if g.isOther(n.MAC) {
+		delete(g.hidden, otherPlugs)
+	}
+	g.compare = graph.NotBack
+	g.compareMenu.show(0)
+	to := n.At.Add(aroundNote)
+	if now := time.Now(); to.After(now) {
+		to = now
+	}
+	g.move(g.view.Zoom(n.At.Add(-aroundNote), to))
+}
+
 // newNote returns an empty note about a point of the power graph.
 func (g *Graphs) newNote(series, slot int) store.Note {
 	l := g.noteLines[max(0, series)]
@@ -125,7 +147,9 @@ func (g *Graphs) newNote(series, slot int) store.Note {
 
 // noteForm is a dialog to write a note, or to change or delete one.
 type noteForm struct {
-	graphs           *Graphs
+	app              *ui.App
+	source           GraphSource
+	saved            func()
 	note             store.Note
 	popup            *ui.Popup
 	date, time, text *ui.TextField
@@ -133,17 +157,22 @@ type noteForm struct {
 	buttons          []*ui.Button
 }
 
-// editNote opens the dialog. A note without an ID is a new one.
 func (g *Graphs) editNote(n store.Note) *noteForm {
-	f := &noteForm{graphs: g, note: n, date: ui.NewTextField(), time: ui.NewTextField(),
+	return openNote(g.app, g.source, g.devices, n, g.Refresh)
+}
+
+// openNote opens the dialog. A note without an ID is a new one. saved is called
+// when something was changed.
+func openNote(app *ui.App, source GraphSource, devices []store.Device, n store.Note, saved func()) *noteForm {
+	f := &noteForm{app: app, source: source, saved: saved, note: n, date: ui.NewTextField(), time: ui.NewTextField(),
 		text: ui.NewTextField(ui.Placeholder("What was happening?")), message: ui.NewLabel("")}
 	f.date.SetText(n.At.Format(time.DateOnly))
 	f.time.SetText(n.At.Format("15:04"))
 	f.text.SetText(n.Text)
 
 	macs, names := []string{""}, []string{allPlugsName}
-	for _, d := range g.devices {
-		macs, names = append(macs, d.MAC), append(names, g.name(d))
+	for _, d := range devices {
+		macs, names = append(macs, d.MAC), append(names, deviceName(devices, d))
 	}
 	if !slices.Contains(macs, n.MAC) {
 		macs, names = append(macs, n.MAC), append(names, n.MAC)
@@ -160,11 +189,11 @@ func (g *Graphs) editNote(n store.Note) *noteForm {
 	title := "Add a note"
 	buttons := newBox(ui.HBox(12))
 	buttons.Add(button("Save", f.save))
-	buttons.Add(button("Cancel", func() { g.app.Close(f.popup) }))
+	buttons.Add(button("Cancel", func() { app.Close(f.popup) }))
 	if n.ID != 0 {
 		title = "Change a note"
 		buttons.Add(button("Delete", func() {
-			f.store("Could not delete it: ", func(ctx context.Context) error { return g.source.DeleteNote(ctx, n.ID) })
+			f.store("Could not delete it: ", func(ctx context.Context) error { return source.DeleteNote(ctx, n.ID) })
 		}))
 	}
 	for _, field := range []*ui.TextField{f.date, f.time, f.text} {
@@ -178,7 +207,7 @@ func (g *Graphs) editNote(n store.Note) *noteForm {
 		}
 		return b
 	}
-	look := g.app.Theme()
+	look := app.Theme()
 	box := newBox(ui.VBox(12))
 	box.SetBackground(look.Palette.Surface)
 	box.SetBorder(look.Palette.Border, look.BorderWidth)
@@ -190,7 +219,7 @@ func (g *Graphs) editNote(n store.Note) *noteForm {
 	box.Add(f.text)
 	box.Add(f.message)
 	box.Add(buttons)
-	f.popup = g.app.ShowModal(box)
+	f.popup = app.ShowModal(box)
 	f.text.RequestFocus()
 	return f
 }
@@ -230,7 +259,7 @@ func (f *noteForm) save() {
 		}
 		return
 	}
-	f.store("Could not save: ", func(ctx context.Context) error { return f.graphs.source.SaveNote(ctx, n) })
+	f.store("Could not save: ", func(ctx context.Context) error { return f.source.SaveNote(ctx, n) })
 }
 
 // store changes the database in the background, and closes the dialog if that
@@ -247,7 +276,7 @@ func (f *noteForm) store(problem string, change func(context.Context) error) {
 	enable(false)
 	f.message.SetText("")
 	var err error
-	f.graphs.app.Async(func() {
+	f.app.Async(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 		defer cancel()
 		err = change(ctx)
@@ -257,7 +286,7 @@ func (f *noteForm) store(problem string, change func(context.Context) error) {
 			f.message.SetText(problem + err.Error())
 			return
 		}
-		f.graphs.app.Close(f.popup)
-		f.graphs.Refresh()
+		f.app.Close(f.popup)
+		f.saved()
 	})
 }
