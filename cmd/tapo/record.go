@@ -213,6 +213,11 @@ func findPlugs(ctx context.Context) ([]recorder.Plug, error) {
 	if err != nil {
 		return nil, fmt.Errorf("discover plugs: %w", err)
 	}
+	return energyPlugs(found), nil
+}
+
+// energyPlugs returns those that measure energy.
+func energyPlugs(found []plug.Found) []recorder.Plug {
 	var out []recorder.Plug
 	for _, f := range found {
 		if !f.HasEnergyMonitoring() {
@@ -224,5 +229,5 @@ func findPlugs(ctx context.Context) ([]recorder.Plug, error) {
 		}
 		out = append(out, p)
 	}
-	return out, nil
+	return out
 }

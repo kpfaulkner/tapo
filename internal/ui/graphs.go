@@ -64,7 +64,7 @@ var otherColour = color.RGBA{R: 0x9a, G: 0x9a, B: 0xa2, A: 0xff}
 // used from the UI goroutine.
 type Graphs struct {
 	app    *ui.App
-	source graph.Source
+	source GraphSource
 
 	root, filters        *ui.Container
 	plugs                *ui.DropdownCombo
@@ -98,6 +98,11 @@ type Graphs struct {
 
 	earlier, later, back, reset *ui.Button
 	points, bars                []graph.Point // the slots of the graphs
+
+	notes     []store.Note // all of them
+	noteLines []noteLine   // what the power graph shows
+	marks     []chart.Mark // in the power graph
+	marked    []store.Note // that the marks are for
 }
 
 // figure is a number at the top, with its name.
@@ -109,7 +114,7 @@ func (f figure) set(name, value string) {
 }
 
 // NewGraphs returns graphs of the readings in source.
-func NewGraphs(app *ui.App, source graph.Source) *Graphs {
+func NewGraphs(app *ui.App, source GraphSource) *Graphs {
 	g := &Graphs{
 		app:        app,
 		source:     source,
@@ -183,8 +188,10 @@ func NewGraphs(app *ui.App, source graph.Source) *Graphs {
 	powerRow := newBox(ui.HBox(12))
 	powerRow.Add(g.powerTitle.box)
 	powerRow.Add(g.times)
+	powerRow.Add(ui.NewLabel("Click a line to add a note", ui.LabelColour(app.Theme().Palette.TextMuted)))
 	g.enableMoves()
 	g.zoomOnDrag(g.powerChart, func() ([]graph.Point, time.Duration) { return g.points, g.data.Step })
+	g.powerChart.OnClick(g.clicked)
 	g.zoomOnDrag(g.barChart, func() ([]graph.Point, time.Duration) { return g.bars, g.data.BarStep })
 	g.updateFigures()
 
@@ -381,6 +388,7 @@ func (g *Graphs) Refresh() {
 	g.loads++
 	load, view, back := g.loads, g.view, g.compare
 	var data, before graph.Data
+	var notes []store.Note
 	var err error
 	g.app.Async(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
@@ -389,6 +397,9 @@ func (g *Graphs) Refresh() {
 		data, err = graph.Load(ctx, g.source, view, now)
 		if err == nil && back > 0 {
 			before, err = graph.LoadBefore(ctx, g.source, view, back, now)
+		}
+		if err == nil {
+			notes, err = g.source.Notes(ctx)
 		}
 	}, func() {
 		if load != g.loads {
@@ -412,7 +423,7 @@ func (g *Graphs) Refresh() {
 		if !slices.Equal(devices, g.devices) {
 			g.showDevices(devices)
 		}
-		g.data, g.shown = data, view
+		g.data, g.shown, g.notes = data, view, notes
 		g.before, g.shownBack = before, back
 		if graph.HasYear(data.First, time.Now()) {
 			g.compareMenu.setNames(backNames)
@@ -541,7 +552,9 @@ func (g *Graphs) draw() {
 	used := func(s graph.Series) []chart.Value { return useValues(g.data, s, barShows) }
 	var powers, uses []chart.Series
 	var all []graph.Series
+	var marked []noteLine
 	for _, l := range shown {
+		marked = append(marked, noteLine{l.Power, l.key})
 		powers = append(powers, chart.Series{Name: l.name, Colour: l.colour, Values: power(l.Series)})
 		uses = append(uses, chart.Series{Name: l.name, Colour: l.colour, Values: used(l.Series)})
 		all = append(all, l.Series)
@@ -549,6 +562,7 @@ func (g *Graphs) draw() {
 	total := graph.Combine(all)
 	g.points, g.bars = total.Power, total.Energy
 	g.powerChart.Show(slots(g.points, g.data.Step, powerName), powers, power(total), empty)
+	g.showNotes(marked...)
 	g.barChart.Show(slots(g.bars, g.data.BarStep, energyName), uses, used(total), empty)
 }
 

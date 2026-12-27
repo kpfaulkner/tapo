@@ -270,7 +270,7 @@ func (r *recorder) start(ctx context.Context, key string, t monitor.Target) {
 				}
 			}
 			lastProblem = problem
-			p.missing.Store(s.Err != nil && !errors.Is(s.Err, plug.ErrAuthRejected))
+			p.missing.Store(s.Err != nil && !plug.LoginRejected(s.Err))
 			p.blocked.Store(maybeBlocked(s.Err))
 			if s.Info.MAC != "" {
 				p.mac = s.Info.MAC
@@ -350,7 +350,7 @@ func liveOf(s monitor.Status) store.Live {
 		PowerMilliwatts: int(s.Reading.PowerWatts() * 1000),
 	}
 	switch {
-	case errors.Is(s.Err, plug.ErrAuthRejected):
+	case plug.LoginRejected(s.Err):
 		l.Problem = problemRejected
 	case s.Err != nil:
 		l.Problem = problemUnreachable

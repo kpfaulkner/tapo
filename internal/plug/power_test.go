@@ -30,6 +30,14 @@ func TestPowerHistory(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 
+	// Times that are whole steps already stay as they are.
+	if _, err := c.PowerHistory(context.Background(), start, start.Add(20*time.Minute)); err != nil {
+		t.Errorf("whole steps: %v", err)
+	}
+	if want := fmt.Sprintf(`"start_timestamp":%d`, start.Unix()); !strings.Contains(s.last, want) {
+		t.Errorf("asked %s, want %s", s.last, want)
+	}
+
 	if _, err := c.PowerHistory(context.Background(), from, from.Add(13*time.Hour)); err == nil {
 		t.Error("13 hours at once: want an error")
 	}

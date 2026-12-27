@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/url"
 
 	"github.com/insomniacslk/tapo"
 )
@@ -20,6 +21,17 @@ var discard = log.New(io.Discard, "", 0)
 // ErrAuthRejected means the plug refused the credentials. Do not retry with the
 // same ones: plugs lock out callers after repeated failures.
 var ErrAuthRejected = tapo.ErrAuthRejected
+
+// ErrWrongPassword means the credentials don't match those of a plug that speaks
+// KLAP. That is worked out on this computer, not by the plug, so trying again
+// can't lock anyone out.
+var ErrWrongPassword = errors.New("wrong email or password")
+
+// LoginRejected reports whether err is about the credentials, whichever protocol
+// the plug speaks.
+func LoginRejected(err error) bool {
+	return errors.Is(err, ErrAuthRejected) || errors.Is(err, ErrWrongPassword)
+}
 
 // Credentials are those of the TP-Link account that owns the plugs. Both fields
 // are case sensitive.
@@ -86,12 +98,19 @@ func NewClient(host string, creds Credentials) *Client {
 	return &Client{host: host, creds: creds, login: login}
 }
 
-// login picks the protocol the plug speaks. Since firmware 1.4.0 that is KLAP
+func login(host string, creds Credentials) (tapo.Session, error) {
+	return loginWith(tapo.NewTpapSession(discard), tapo.NewKlapSession(discard), host, creds)
+}
+
+// klapMismatch is what the library says when the credentials don't match. It has
+// no error value for that.
+const klapMismatch = "KLAP handshake1 failed: authentication failed"
+
+// loginWith picks the protocol the plug speaks. Since firmware 1.4.0 that is KLAP
 // when "Third-Party Compatibility" is on in the Tapo app, and TPAP when it is
 // off. The library's own Plug.Handshake is not used because it can fall back to
 // the original protocol, which does not authenticate the device.
-func login(host string, creds Credentials) (tapo.Session, error) {
-	tpap := tapo.NewTpapSession(discard)
+func loginWith(tpap, klap tapo.Session, host string, creds Credentials) (tapo.Session, error) {
 	tpapErr := tpap.Handshake(host, creds.Username, creds.Password)
 	if tpapErr == nil {
 		return tpap, nil
@@ -99,10 +118,14 @@ func login(host string, creds Credentials) (tapo.Session, error) {
 	if errors.Is(tpapErr, tapo.ErrAuthRejected) {
 		return nil, tpapErr
 	}
-	klap := tapo.NewKlapSession(discard)
 	klapErr := klap.Handshake(host, creds.Username, creds.Password)
 	if klapErr == nil {
 		return klap, nil
+	}
+	// If the first attempt didn't even get an answer, the network is to blame.
+	var noAnswer *url.Error
+	if klapErr.Error() == klapMismatch && !errors.As(tpapErr, &noAnswer) {
+		return nil, fmt.Errorf("KLAP: %w", ErrWrongPassword)
 	}
 	return nil, errors.Join(fmt.Errorf("TPAP: %w", tpapErr), fmt.Errorf("KLAP: %w", klapErr))
 }

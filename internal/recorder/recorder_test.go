@@ -79,9 +79,10 @@ func TestRecordsUntilAskedToStop(t *testing.T) {
 				{Addr: "1", Device: fakePlug{mac: "a"}},
 				{Addr: "2", Device: fakePlug{mac: "b", err: plug.ErrAuthRejected}},
 				{Addr: "3", Device: fakePlug{mac: "c", err: errors.New("timeout")}},
+				{Addr: "4", Device: fakePlug{mac: "d", err: fmt.Errorf("login: %w", plug.ErrWrongPassword)}},
 			}})
 	}()
-	eventually(t, "live values", func() bool { return addresses(t, db) == "1=a, 2= rejected, 3= unreachable" })
+	eventually(t, "live values", func() bool { return addresses(t, db) == "1=a, 2= rejected, 3= unreachable, 4= rejected" })
 
 	if err := db.RequestStop(context.Background()); err != nil {
 		t.Fatal(err)

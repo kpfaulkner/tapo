@@ -159,6 +159,7 @@ func TestPowerInGaps(t *testing.T) {
 	check("5 minutes", load(at(24, 10, 0), 5*time.Minute, 6), 5, -100, -200, 0, 5, 0)
 	check("a minute, from halfway", load(at(24, 10, 8), time.Minute, 15), -100, -100, -200, -200, -200, -200, -200, 0, 0, 0, 0, 0, -400, 5, 5)
 	check("10 minutes", load(at(24, 10, 10), 10*time.Minute, 1), -200)
+	check("20 minutes, of which one is unknown", load(at(24, 10, 5), 15*time.Minute, 1), -150)
 	check("half an hour", load(at(24, 10, 0), 30*time.Minute, 1), 5)
 	sum := Combine([]Series{{Power: []Point{{Value: 1, OK: true}}}, {Power: []Point{{Value: 2, OK: true, FromPlug: true}}}})
 	check("combined", sum.Power, -3)

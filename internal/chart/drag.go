@@ -39,6 +39,10 @@ func (c *Chart) event(ev *ui.Event) bool {
 			first, last, ok := c.dragged()
 			c.dragging = false
 			c.dragDone(first, last, ok)
+			if !ok && c.clicked != nil && c.drawn && c.area.Contains(ev.Pos) {
+				series, slot := c.target(c.area, ev.Pos)
+				c.clicked(series, slot, ev.Pos)
+			}
 			return true
 		}
 	}

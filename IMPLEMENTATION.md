@@ -196,6 +196,7 @@ If the database can't be opened, `showFailure` shows why, and offers to restore 
 `Discover` sends a UDP broadcast to port 20002 on every active IPv4 network, repeats that every second until its context ends, and returns a `Found` for each device that answered. This needs no login.
 
 - `discoveryQuery` builds the packet: a 16 byte header with a checksum, then JSON with a public key. Devices use that key to encrypt private details. The app does not need those, so it throws the private key away.
+- `discover` does the searching for a given list of addresses, so that tests can search on one computer only.
 - `broadcastAddrs` lists the broadcast address of each network. The general address `255.255.255.255` alone would leave by one network adapter only.
 - `Found.HasEnergyMonitoring` accepts models starting with `P110` or `P115`.
 
@@ -221,10 +222,12 @@ A `Reading` has two parts, as they come from separate requests. Either is nil if
 
 ### Logging in
 
-`login` tries the TPAP protocol first and KLAP second. Which one a plug speaks depends on its firmware and on "Third-Party Compatibility" in the Tapo app. Two rules protect the account:
+`login` tries the TPAP protocol first and KLAP second (in `loginWith`, which tests give stand-ins for both). Which one a plug speaks depends on its firmware and on "Third-Party Compatibility" in the Tapo app. Two rules protect the account:
 
-- If a plug **rejects** the login (`ErrAuthRejected`), nothing else is tried, and that plug is not polled again. Plugs lock out callers after repeated failures.
+- If a plug **rejects** a TPAP login (`ErrAuthRejected`), nothing else is tried, and that plug is not polled again. Plugs lock out callers after repeated failures.
 - The older AES protocol is never used, as it does not prove that the device is a real plug.
+
+With KLAP, the password is checked on this computer, against a proof that the plug sends. A mismatch is `ErrWrongPassword`. The window shows "Login rejected" for both (`LoginRejected` covers the two), but here polling goes on, as it can't lock the plug. The library has no error value for a mismatch, so `loginWith` compares the text of its error. `TestWrongPasswordWithKLAP` runs the library itself, and fails if an update changes that text.
 
 ### Working around the library
 
@@ -419,6 +422,7 @@ By default the file is `tapo/tapo.db` in the user's configuration directory, whi
 | `price` | One price: list, season, weekday or weekend, start time |
 | `bill` | One row: when bills start and how many months they cover |
 | `backup` | One row: backup settings, and how the last one went |
+| `note` | Notes in the graphs: plug (or empty for all), time and text |
 | `alert_rule` | The alert rules |
 | `alert` | Alerts that were given |
 | `alert_state` | One row: test request, and the last notification problem |
@@ -471,6 +475,7 @@ The connection settings are in `dsn`:
 | `First`, `Newest`, `LastReading` | How far the history goes |
 | `SaveHours`, `Hours` | Hours from the plugs' own history |
 | `SaveGapPower`, `GapPower` | Power from the plugs' own history |
+| `Notes`, `SaveNote`, `DeleteNote` | The notes in the graphs |
 | `SaveLive`, `Live` | The latest status of each plug |
 | `Beat`, `RequestStop`, `Pause`, `Resume` | The notes between the processes |
 | `CopyTo`, `Inspect` | A complete copy while in use, and checking a file |
@@ -774,7 +779,7 @@ This is `internal/ui`, built with `guie`. `Window` in `window.go` holds the tabs
 | Tab | Struct | File | Shows |
 |---|---|---|---|
 | Plugs | `View` | `ui.go` | Total power, a table of plugs, and the main settings |
-| Graphs | `Graphs` | `graphs.go`, `compare.go` | Power line and energy bars |
+| Graphs | `Graphs` | `graphs.go`, `compare.go`, `notes.go` | Power line and energy bars, and notes |
 | Costs | `Costs` | `costs.go`, `bill.go` | Use and cost for each plug, and the bill |
 | Alerts | `Alerts` | `alerts.go` | Rules, and past alerts |
 | Data | `Data` | `data.go` | Backups, restoring and export |
@@ -834,6 +839,12 @@ Other parts worth knowing:
 - `originText` and `originNote` (in `origin.go`) say how much of a bar or a period was not recorded as it happened.
 - `drawCompared` shows a period and the same one earlier. This works for one plug or for all combined, as there would be too many lines otherwise.
 
+Notes are in `notes.go`:
+
+- `Refresh` reads all of them, as there are never many. `showNotes` then finds the line and slot of each, and passes them to the chart as marks. `noteLine` says which plug a line is about.
+- `clicked` gets a line and slot from the chart. It opens the note there, a menu if there are several, or a new note (`newNote`).
+- `noteForm` is the dialog. It is on top of the graphs, rather than in their place like the forms for prices and rules.
+
 ### Prices
 
 `prices` is the most involved form. Each `season` has a `priceTable` for weekdays and one for weekends, and each `priceRow` is a start time and a price. `list` reads the whole form into a `price.List`, and `List.Check` finds mistakes. If something was changed, `leave` asks before closing.
@@ -867,6 +878,8 @@ This is `internal/chart`. `Chart` is a widget made by `NewLine` or `NewBars`. It
 Each unbroken part of a line, or each dash, is drawn with one call to `DrawPolyline`. This was added to `guie` to use much less memory than drawing each short piece separately.
 
 Dragging is in `drag.go`: `OnDrag` takes a function that names the chosen times, and one that is called at the end. `Graphs` uses it for zooming.
+
+Notes are in `marks.go`. `SetMarks` puts a `Mark` on a line, or at the top of the chart, and its text goes in the box that `drawTooltip` draws. `OnClick` reports clicks: `target` finds the mark within reach of the mouse, or else the nearest line. The same function chooses what is shown when pointing, so a click is always about what is shown.
 
 `Legend` names the series by colour, and wraps onto more lines if needed. Clicking an item hides it, and pointing at it fades the others (`Chart.Highlight`).
 
@@ -946,7 +959,7 @@ The pollers don't check alert rules themselves. They only add to a queue under `
 | Problem | What happens |
 |---|---|
 | A plug can't be reached | Its status shows that. Polling goes on, and a search runs every minute in case it has moved |
-| A plug rejects the login | It is not polled again until the recorder restarts, for example after changing the login |
+| A plug rejects the login | Its status shows that. With TPAP it is not polled again until the recorder restarts, for example after changing the login. With KLAP it is tried again at each poll |
 | No plugs are found | The window says so, and the search goes on |
 | macOS may be blocking the network | `maybeBlocked` recognises the error, and the window says which setting to change |
 | A minute can't be saved | That minute is lost, the window shows it, and recording goes on |
@@ -989,6 +1002,8 @@ The tests need no plugs and no login. The main techniques:
 
 - **Stand-ins for interfaces and functions**, such as `monitor.Device` and those in `recorder.Config`.
 - **Real SQLite databases** in temporary folders, as the SQL is an important part of what is tested.
+- **The program as its own recorder.** `TestMain` in `cmd/tapo` lets the test program run as the recorder, so tests start and stop real processes with simulated plugs. The credential store is always a stand-in.
+- **A made-up clock** (`testing/synctest`) where the code waits, such as between searches for plugs. Minutes then pass at once.
 - **Time as an argument.** Functions such as `graph.Load`, `alert.Reach.Check` and `backup.Make` are given the time, so tests can choose any date, including changes of daylight saving time.
 - **System-specific code split from logic.** `traymenu` and the macOS `agent` are tested on every system.
 

@@ -16,6 +16,9 @@ import (
 // Source is the database as the window uses it. *store.Store is one.
 type Source interface {
 	export.Source
+	Notes(ctx context.Context) ([]store.Note, error)
+	SaveNote(ctx context.Context, n store.Note) error
+	DeleteNote(ctx context.Context, id int64) error
 	SavePrices(ctx context.Context, l price.List, replaces string) error
 	DeletePrices(ctx context.Context, startsOn string) error
 	SaveCycle(ctx context.Context, c price.Cycle) error

@@ -148,6 +148,13 @@ CREATE TABLE gap_power ( -- from the plug's own history, for times without readi
 	watts     INTEGER,          -- NULL if the plug does not know
 	PRIMARY KEY (device_id, at)
 ) WITHOUT ROWID;
+`, `
+CREATE TABLE note ( -- what the user wrote about a time in the graphs
+	id   INTEGER PRIMARY KEY,
+	mac  TEXT NOT NULL,    -- empty for all plugs
+	at   INTEGER NOT NULL, -- Unix seconds
+	text TEXT NOT NULL
+);
 `}
 
 // Device identifies a plug. The MAC address is what ties readings to it, as its

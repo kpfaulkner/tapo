@@ -39,6 +39,7 @@ M18 (done). Build with GitHub Actions. Windows on every push to main, macOS only
 M19 (done). In Windows (unsure about MacOS) there is no icon for the application (in the task bar)
 M20 (done). When app loads it checks the database and any timeframes where data is missing for a tapo device, it queries the device for historical information (hour by hour). I want to be able to use this to catch missing data when application is not running. 
 M21 (done). In the time dropdown of the graphs, add "Today" and "Yesterday", from 00:00 to 23:59 of those days.
+M22 (done). Click on a line in the graph to add a note at that time, to help narrow down what was happening at that point.
 
 ## Milestone designs
 
@@ -89,7 +90,7 @@ A reading combines both. If a plug supports only one, the reading contains just 
 - **Login:** try TPAP, then KLAP. The session is reused between readings.
 - **Multiple plugs:** each is polled independently, so one failing or slow plug doesn't hold up the others.
 - **Errors:** if a plug can't be reached or its session expires, log in again on the next poll.
-- **Rejected credentials:** if a TPAP login is rejected, stop polling that plug, as repeated failures can lock it.
+- **Rejected credentials:** if a TPAP login is rejected, stop polling that plug, as repeated failures can lock it. With KLAP the password is checked on our side, so a wrong one is shown as rejected too, but polling goes on.
 - **Credentials:** the Tapo account email and password, from `TAPO_USERNAME` and `TAPO_PASSWORD`, the saved login (M4), or a prompt in `tapoprobe`.
 
 #### Done when
@@ -127,7 +128,7 @@ Polling runs in the background. Updates reach the window through guie's `App.Do`
 #### Behaviour
 
 - An unreachable plug shows no live values and is left out of total power. Its last known energy totals stay visible and still count towards today's total.
-- A plug that rejects the login shows "Login rejected" and is not polled again.
+- A plug that rejects the login shows "Login rejected" and, with TPAP, is not polled again.
 - Rows keep their place as readings change. Click a column header to sort again.
 
 guie is pinned to a commit on `main`, as the latest tag (v0.0.3) is 18 commits behind.
@@ -335,7 +336,7 @@ Starting at login uses the `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 
 - **One recorder at a time:** it holds a lock on a file beside the database. A second one exits straight away. Windows releases the lock if the recorder crashes.
 - **Finding plugs:** discovery runs at startup and then every 5 minutes, every minute while a plug can't be reached, or every 15s while there are none. Plugs are matched by MAC address, so new plugs and changed IP addresses are picked up without a restart. If the network isn't ready at login, it keeps trying.
 - **Fixed addresses:** `-interval` and IP addresses are passed to the recorder. If any addresses are given, discovery is off. A recorder that is already running keeps the options it was started with.
-- **Rejected login:** that plug isn't polled again until the credentials change or the recorder restarts. Changing the credentials in the app restarts the recorder.
+- **Rejected login:** with TPAP, that plug isn't polled again until the credentials change or the recorder restarts. Changing the credentials in the app restarts the recorder.
 - **Recorder stops unexpectedly:** if `seen_at` is over 15s old, the app says so, shows no live values, and starts the recorder again. It gives up after 3 failures in a row and shows the reason.
 - **Stopping:** when asked, it saves the unfinished minute and exits. If Windows shuts down or logs out, up to a minute of power history is lost. Energy isn't, as the plug keeps its own count.
 - **Waking from sleep:** the sleep shows as a gap, and polling carries on.
@@ -1727,3 +1728,52 @@ Only `internal/graph` (`graph.go` and `view.go`) and the Graphs tab change. The 
 - [x] Earlier, Later, Reset and comparisons work from both.
 - [x] They change to the new day at midnight. (Checked in tests with made-up times.)
 - [x] The energy and cost of both days match the Costs tab, with a copy of the real readings.
+
+### M22: notes in the graphs
+
+**Status:** done. Tested with made-up readings, and looked at with a copy of the real ones.
+
+Click a line in the first graph to write down what was happening at that time, such as "kettle on".
+
+#### Adding a note
+
+- **A click** opens a small dialog with the plug, date and time filled in. The plug is that of the line nearest to the mouse, which has a bigger dot when pointing at the graph.
+- **All of it can be changed,** as lines can be close together, and a point in a long graph covers up to 2 hours.
+- **A note can be about all plugs,** such as a power cut. That is what a click gives when the plugs are combined.
+- **Dragging** still zooms in.
+- A note has up to 200 characters, and can't be in the future.
+
+#### Seeing and changing notes
+
+- **A white ring** on the line marks a note. Pointing at it shows the text, below the readings.
+- **Click the ring** to change or delete the note. If there are several at that point, a menu lists them, and can add another.
+
+| Shown | Notes |
+| --- | --- |
+| All plugs | On the line of their plug, but not if it is hidden. Those about all plugs are at the top |
+| Combined | All of them, on the one line, with the name of the plug |
+| One plug | Its own, and those about all plugs |
+| A comparison | On both lines, each with the notes of its own time |
+
+A note at a time without readings is at the bottom of the graph.
+
+#### Structure
+
+| Part | Change |
+| --- | --- |
+| `internal/store` | The table `note`, in database version 12. So backups include the notes |
+| `internal/chart` | Marks on lines, and clicks |
+| `internal/ui` | Which notes belong where, and the dialog |
+
+#### Not included
+
+- Notes in the bar graph. A bar is a whole hour or day.
+- A list of all notes, or searching them.
+- Notes in the CSV export.
+
+#### Done when
+
+- [x] A click on a line adds a note for that plug and time, and a drag still zooms in.
+- [x] Notes stay with their time and plug in all ranges, and when combined or compared.
+- [x] They can be changed and deleted.
+- [x] A problem with saving is shown, and what was written is kept.

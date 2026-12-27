@@ -110,6 +110,14 @@ func TestKnownInfo(t *testing.T) {
 	}
 }
 
+// This can't lock the plug, so it is tried again.
+func TestWrongPasswordKeepsPolling(t *testing.T) {
+	d := &fakeDevice{errs: map[int]error{1: fmt.Errorf("login: %w", plug.ErrWrongPassword)}}
+	if got := runFor(t, d, 1500*time.Millisecond); len(got) != 2 || got[0].Err == nil || got[1].Err != nil {
+		t.Errorf("got %+v, want a failure and then a reading", got)
+	}
+}
+
 func TestRejectedCredentialsStopPolling(t *testing.T) {
 	d := &fakeDevice{errs: map[int]error{1: fmt.Errorf("login: %w", plug.ErrAuthRejected)}}
 	if got := runFor(t, d, 10*time.Second); len(got) != 1 || d.polls != 1 {

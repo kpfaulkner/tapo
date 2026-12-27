@@ -43,11 +43,20 @@ func (f Found) HasEnergyMonitoring() bool {
 // devices that answered, ordered by address. The broadcast also wakes the local
 // API of plugs that only start it once they have been probed.
 func Discover(ctx context.Context) ([]Found, error) {
-	query, err := discoveryQuery()
+	addrs, err := broadcastAddrs()
 	if err != nil {
 		return nil, err
 	}
-	targets, err := broadcastAddrs()
+	var targets []netip.AddrPort
+	for _, a := range addrs {
+		targets = append(targets, netip.AddrPortFrom(a, discoveryPort))
+	}
+	return discover(ctx, targets)
+}
+
+// discover is Discover for the given addresses.
+func discover(ctx context.Context, targets []netip.AddrPort) ([]Found, error) {
+	query, err := discoveryQuery()
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +73,7 @@ func Discover(ctx context.Context) ([]Found, error) {
 		// if none of them accepted the packet.
 		var sendErrs []error
 		for _, t := range targets {
-			if _, err := conn.WriteToUDPAddrPort(query, netip.AddrPortFrom(t, discoveryPort)); err != nil {
+			if _, err := conn.WriteToUDPAddrPort(query, t); err != nil {
 				sendErrs = append(sendErrs, err)
 			}
 		}

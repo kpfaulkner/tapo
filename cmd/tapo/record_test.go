@@ -2,22 +2,28 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log"
+	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/kpfaulkner/tapo/internal/creds"
 	"github.com/kpfaulkner/tapo/internal/monitor"
 	"github.com/kpfaulkner/tapo/internal/plug"
 	"github.com/kpfaulkner/tapo/internal/recorder"
 	"github.com/kpfaulkner/tapo/internal/store"
+	"github.com/kpfaulkner/tapo/internal/version"
 )
 
 // TestMain lets the test program stand in for the recorder, which the app starts
@@ -28,6 +34,12 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	s, _, _ := parse(os.Args)
+	if os.Getenv("TAPO_TEST_REAL") != "" { // see startReal
+		if err := runRecorder(context.Background(), s); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	s.simulate = true
 	db, err := s.open()
 	if err != nil {
@@ -136,6 +148,125 @@ func TestOpener(t *testing.T) {
 	startErr = errors.New("no such file")
 	open(2)
 	open(3) // so a failure can be tried again
+}
+
+// startReal starts the recorder as it really runs, but with simulated plugs.
+func startReal(t *testing.T, path string) *exec.Cmd {
+	t.Helper()
+	s := settings{db: path, interval: 50 * time.Millisecond, simulate: true}
+	c := s.recordCommand(os.Args[0])
+	cmd := exec.Command(c[0], c[1:]...)
+	cmd.Env = append(os.Environ(), "TAPO_TEST_REAL=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil { // the test failed before it ended
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	return cmd
+}
+
+func readLog(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(path), "recorder.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestOneRecorderUntilStopped(t *testing.T) {
+	db, path := openTestDB(t)
+	if err := db.SetIcon(t.Context(), store.Icon{Shown: false}); err != nil { // not on the real taskbar
+		t.Fatal(err)
+	}
+	first := startReal(t, path)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if live, err := db.Live(t.Context()); err == nil && len(live) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing is recorded")
+		}
+	}
+	if build, err := db.RecorderBuild(t.Context()); err != nil || build != version.Build() {
+		t.Errorf("build %q, error %v; want %q", build, err, version.Build())
+	}
+
+	// Another one ends by itself, without disturbing the first.
+	if err := startReal(t, path).Wait(); err != nil {
+		t.Errorf("the second recorder: %v", err)
+	}
+	if text := readLog(t, path); strings.Count(text, "recorder started") != 1 || strings.Contains(text, "recorder stopped") {
+		t.Errorf("log: %s", text)
+	}
+	if seen, message, err := db.Recorder(t.Context()); err != nil || message != "" || time.Since(seen) > 10*time.Second {
+		t.Errorf("the first was last seen at %v, message %q, error %v", seen, message, err)
+	}
+
+	// This is what tapo -stop does. It waits until the recorder has ended.
+	if err := stopRecorder(settings{db: path}); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Wait(); err != nil {
+		t.Error(err)
+	}
+	if text := readLog(t, path); !strings.Contains(text, "recorder stopped") {
+		t.Errorf("log: %s", text)
+	}
+	if err := stopRecorder(settings{db: path}); err != nil {
+		t.Errorf("without a recorder: %v", err)
+	}
+}
+
+// When it is started at login, the log is the only place that says what is wrong.
+func TestLogsWhyItCannotStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tapo.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 9999"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if err := startReal(t, path).Wait(); err == nil {
+		t.Error("it ended as if all was well")
+	}
+	if text := readLog(t, path); !strings.Contains(text, "could not start") || !strings.Contains(text, "newer version of the app") {
+		t.Errorf("log: %s", text)
+	}
+}
+
+// Without a login, the app must be able to say so.
+func TestRecorderWithoutLogin(t *testing.T) {
+	db, path := openTestDB(t)
+	err := record(t.Context(), settings{db: path}, recorder.Config{DB: db, Log: silent}, func() (plug.Credentials, error) {
+		return plug.Credentials{}, creds.ErrNone
+	})
+	if !errors.Is(err, creds.ErrNone) {
+		t.Errorf("error %v", err)
+	}
+	seen, message, err := db.Recorder(t.Context())
+	if err != nil || time.Since(seen) < time.Hour || message != "The recorder could not start: "+creds.ErrNone.Error() {
+		t.Errorf("seen %v, message %q, error %v", seen, message, err)
+	}
+}
+
+func TestEnergyPlugs(t *testing.T) {
+	addr := netip.MustParseAddr
+	got := energyPlugs([]plug.Found{
+		{Addr: addr("192.0.2.1"), Model: "P110M(AU)", MAC: "a"},
+		{Addr: addr("192.0.2.2"), Model: "L530", MAC: "bulb"},
+		{Addr: addr("192.0.2.3"), Model: "P115"}, // doesn't say which it is
+	})
+	want := []recorder.Plug{{Key: "a", Addr: "192.0.2.1"}, {Key: "192.0.2.3", Addr: "192.0.2.3"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
 }
 
 func TestFixedTargets(t *testing.T) {

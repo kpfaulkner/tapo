@@ -3,8 +3,11 @@ package backup
 import (
 	"compress/gzip"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -194,6 +197,53 @@ func TestReplaceFailsCleanly(t *testing.T) {
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "mine" {
 		t.Errorf("the database now holds %q, error %v", b, err)
+	}
+}
+
+// If a file can't be moved, those that were must go back, or the history would be
+// split over two names.
+func TestReplaceUndoesHalfAMove(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tapo.db")
+	files := map[string]string{path: "mine", path + "-wal": "newest", unpacked(path): "backup"}
+	for name, text := range files {
+		write(t, name, text)
+	}
+	// A folder that is in the way of the second file.
+	blocked := strings.TrimSuffix(path, ".db") + "-before-restore-2026-12-25-093000.db-wal"
+	if err := os.MkdirAll(filepath.Join(blocked, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Replace(path, now); err == nil {
+		t.Fatal("no error")
+	}
+	for name, text := range files {
+		if b, err := os.ReadFile(name); err != nil || string(b) != text {
+			t.Errorf("%s now holds %q, error %v; want %q", filepath.Base(name), b, err, text)
+		}
+	}
+	if _, err := os.Stat(strings.TrimSuffix(blocked, "-wal")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("part of the history is still aside: %v", err)
+	}
+
+	// The old history also goes back if the backup can't take its place.
+	if err := os.RemoveAll(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		return // other systems also move files that are open
+	}
+	f, err := os.Open(unpacked(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, _, err := Replace(path, now); err == nil {
+		t.Fatal("no error although the backup is open")
+	}
+	for name, text := range files {
+		if b, err := os.ReadFile(name); err != nil || string(b) != text {
+			t.Errorf("backup open: %s now holds %q, error %v; want %q", filepath.Base(name), b, err, text)
+		}
 	}
 }
 

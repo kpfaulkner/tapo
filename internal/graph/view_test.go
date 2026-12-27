@@ -28,6 +28,10 @@ func TestZoom(t *testing.T) {
 		{"too short", at(24, 9, 12), at(24, 9, 13), at(24, 9, 5), at(24, 9, 20), time.Minute, 5 * time.Minute},
 		{"widened into longer bars", at(24, 9, 1), at(24, 11, 1), at(24, 9, 0), at(24, 11, 15), 3 * time.Minute, 15 * time.Minute},
 		{"a day", at(23, 0, 0), at(24, 0, 0), at(23, 0, 0), at(24, 0, 0), 5 * time.Minute, time.Hour},
+		{"2 days", at(22, 1, 0), at(23, 23, 0), at(22, 0, 0), at(24, 0, 0), 15 * time.Minute, 3 * time.Hour},
+		{"4 days", at(20, 0, 0), at(24, 0, 0), at(20, 0, 0), at(24, 0, 0), 15 * time.Minute, 3 * time.Hour},
+		{"2 weeks", at(10, 5, 0), at(23, 5, 0), at(10, 0, 0), at(24, 0, 0), time.Hour, day},
+		{"3 weeks", at(3, 5, 0), at(23, 5, 0), at(3, 0, 0), at(24, 0, 0), 2 * time.Hour, day},
 		{"days", at(17, 14, 0), at(23, 4, 0), at(17, 0, 0), at(24, 0, 0), 30 * time.Minute, day},
 	} {
 		v := View{Range: LastMonth}.Zoom(tt.from, tt.to)

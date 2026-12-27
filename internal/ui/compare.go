@@ -142,6 +142,11 @@ func (g *Graphs) drawCompared(l line, lineShows, barShows int) {
 	format := []func(float64) string{linePower: formatWatts, lineCost: formatRate, lineTotal: formatCost}[lineShows]
 	show(g.powerChart, l.Power, b.Power, g.data.Step, datedPowerName,
 		powerValues(g.data, l.Series, lineShows), powerValues(g.before, b.Series, lineShows), format)
+	marked := []noteLine{{b.Power, b.key}, {l.Power, l.key}}
+	if g.hidden[beforeKey] {
+		marked = marked[1:]
+	}
+	g.showNotes(marked...)
 	format = []func(float64) string{barEnergy: formatKWh, barCost: formatCost}[barShows]
 	show(g.barChart, l.Energy, b.Energy, g.data.BarStep, datedEnergyName,
 		useValues(g.data, l.Series, barShows), useValues(g.before, b.Series, barShows), format)

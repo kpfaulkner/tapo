@@ -53,6 +53,7 @@ type Chart struct {
 	before *Comparison // the first of the two series, or nil
 	empty  string      // shown when there are no values
 	strong string      // the name of the series that stands out, if any
+	marks  []Mark
 	mouse  geom.Point
 
 	area     plot // as last drawn
@@ -61,6 +62,7 @@ type Chart struct {
 	dragFrom float64
 	dragName func(first, last int) string
 	dragDone func(first, last int, ok bool)
+	clicked  func(series, slot int, at geom.Point)
 
 	bigFont, font render.FontFace
 }
@@ -85,7 +87,7 @@ func (c *Chart) Widget() ui.Widget { return c.canvas }
 // there are several series. empty is shown if there are no values.
 func (c *Chart) Show(slots []Slot, series []Series, total []Value, empty string) {
 	c.slots, c.series, c.total, c.empty = slots, series, total, empty
-	c.before = nil
+	c.before, c.marks = nil, nil
 	c.canvas.Invalidate()
 }
 
@@ -190,14 +192,15 @@ func (c *Chart) draw(cv render.Canvas, b geom.Rect) {
 	if dragged {
 		c.drawDragged(cv, p, first, last)
 	}
-	hover := -1
+	hover, near := -1, -1
 	if c.canvas.Hovered() && p.Contains(c.mouse) && !dragged {
-		hover = p.slot(c.mouse.X, len(c.slots))
+		near, hover = c.target(p, c.mouse)
 	}
 	if c.bars {
 		c.drawBars(cv, p, hover)
 	} else {
-		c.drawLines(cv, p, hover)
+		c.drawLines(cv, p, hover, near)
+		c.drawMarks(cv, p)
 	}
 	if hover >= 0 {
 		c.drawTooltip(cv, p, hover)
@@ -235,7 +238,9 @@ func (c *Chart) drawTicks(cv render.Canvas, p plot, colour color.Color) {
 	}
 }
 
-func (c *Chart) drawLines(cv render.Canvas, p plot, hover int) {
+// drawLines draws the lines, with dots in the slot at the mouse. The one of the
+// series that a click is about is bigger.
+func (c *Chart) drawLines(cv render.Canvas, p plot, hover, near int) {
 	if hover >= 0 {
 		x := p.x(hover)
 		cv.DrawLine(geom.Point{X: x, Y: p.Y}, geom.Point{X: x, Y: p.Y + p.H}, c.canvas.ColourOf(ui.RoleTextMuted), 1)
@@ -260,8 +265,12 @@ func (c *Chart) drawLines(cv render.Canvas, p plot, hover int) {
 	for _, s := range order {
 		if v := s.Values[hover]; v.OK {
 			at := geom.Point{X: p.x(hover), Y: p.y(v.Value)}
-			cv.FillCircle(at, 6, c.canvas.ColourOf(ui.RoleBackground))
-			cv.FillCircle(at, 4, c.colour(s))
+			radius := 4.0
+			if c.clicked != nil && len(order) > 1 && near >= 0 && c.series[near].Name == s.Name {
+				radius = 6
+			}
+			cv.FillCircle(at, radius+2, c.canvas.ColourOf(ui.RoleBackground))
+			cv.FillCircle(at, radius, c.colour(s))
 		}
 	}
 }
@@ -400,6 +409,7 @@ type row struct {
 	mark        color.Color // nil for none
 	name, value string
 	heading     bool // spans both columns
+	note        bool // the same, but beside the mark
 }
 
 func valueText(v Value) string {
@@ -414,9 +424,18 @@ func (c *Chart) drawTooltip(cv render.Canvas, p plot, i int) {
 	if len(c.series) == 1 {
 		value, name := valueText(c.series[0].Values[i]), c.slots[i].Name
 		v, n := cv.MeasureText(value, c.bigFont), cv.MeasureText(name, c.font)
-		box := c.drawBox(cv, p, i, max(v.W, n.W), v.H+n.H)
+		w, h := max(v.W, n.W), v.H+n.H
+		notes := c.markRows(cv, i)
+		for _, r := range notes {
+			w = max(w, cv.MeasureText(r.name, c.font).W)
+			h += n.H
+		}
+		box := c.drawBox(cv, p, i, w, h)
 		cv.DrawText(value, box.Min(), c.bigFont, text)
 		cv.DrawText(name, geom.Point{X: box.X, Y: box.Y + v.H}, c.font, muted)
+		for l, r := range notes {
+			cv.DrawText(r.name, geom.Point{X: box.X, Y: box.Y + v.H + float64(l+1)*n.H}, c.font, text)
+		}
 		return
 	}
 
@@ -429,7 +448,7 @@ func (c *Chart) drawTooltip(cv render.Canvas, p plot, i int) {
 		if change := c.before.Changes[i]; change != "" {
 			rows = append(rows, row{name: "Change", value: change})
 		}
-		c.drawRows(cv, p, i, rows)
+		c.drawRows(cv, p, i, append(rows, c.markRows(cv, i)...))
 		return
 	}
 
@@ -447,7 +466,7 @@ func (c *Chart) drawTooltip(cv render.Canvas, p plot, i int) {
 		rows = append(rows, row{mark: c.colour(s), name: s.Name, value: valueText(s.Values[i])})
 	}
 	rows = append(rows, row{name: "Total", value: valueText(c.total[i])})
-	c.drawRows(cv, p, i, rows)
+	c.drawRows(cv, p, i, append(rows, c.markRows(cv, i)...))
 }
 
 // drawRows draws the box shown when hovering over slot i, with these rows.
@@ -459,6 +478,10 @@ func (c *Chart) drawRows(cv render.Canvas, p plot, i int, rows []row) {
 		w := cv.MeasureText(r.name, c.font).W
 		if r.heading {
 			heading = max(heading, w)
+			continue
+		}
+		if r.note {
+			heading = max(heading, mark+gap+w)
 			continue
 		}
 		names = max(names, w)
@@ -475,6 +498,10 @@ func (c *Chart) drawRows(cv render.Canvas, p plot, i int, rows []row) {
 		}
 		if r.mark != nil {
 			cv.DrawLine(geom.Point{X: box.X, Y: y + line/2}, geom.Point{X: box.X + mark, Y: y + line/2}, r.mark, 3)
+		}
+		if r.note {
+			cv.DrawText(r.name, geom.Point{X: x, Y: y}, c.font, text)
+			continue
 		}
 		cv.DrawText(r.name, geom.Point{X: x, Y: y}, c.font, muted)
 		w := cv.MeasureText(r.value, c.font).W
