@@ -19,6 +19,11 @@ func TestPricesAndCosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
+	// A month's total has the minutes that started before the current second. The
+	// app only saves those that have ended, but this saves the current one.
+	for time.Now().Second() == 0 {
+		time.Sleep(50 * time.Millisecond)
+	}
 	now := time.Now().Truncate(time.Minute)
 	for mac, wh := range map[string]int{"a": 3000, "b": 1000} {
 		m := store.Minute{Start: now, Samples: 1, TodayWh: new(wh), MonthWh: new(2 * wh)}
