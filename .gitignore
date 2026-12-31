@@ -30,8 +30,17 @@ go.work.sum
 .env
 
 # Editor/IDE
-# .idea/
-# .vscode/
+.idea/
+.vscode/
 
 # Build output
 /bin/
+
+# Recorded history, backups and logs, which are private
+*.db
+*.db-wal
+*.db-shm
+*.db.lock
+*.db.gz
+*.log
+*.log.old
