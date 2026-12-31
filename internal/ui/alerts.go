@@ -134,11 +134,12 @@ func (a *Alerts) Show(s store.AlertState) {
 // Refresh reads the rules and alerts again in the background.
 func (a *Alerts) Refresh() {
 	if a.active {
-		a.save(func(context.Context) error { return nil })
+		a.save(nil)
 	}
 }
 
-// save makes a change in the background, and then shows what there is.
+// save makes a change in the background, if fn is not nil, and then shows what
+// there is.
 func (a *Alerts) save(fn func(context.Context) error) {
 	a.loads++
 	load, seen := a.loads, a.app.WindowFocused()
@@ -146,10 +147,16 @@ func (a *Alerts) save(fn func(context.Context) error) {
 	var rules []alert.Rule
 	var alerts []store.Alert
 	var err, readErr error
-	a.app.Async(func() {
+	async := a.app.Async
+	if fn != nil {
+		async = func(work, done func()) { saveAsync(a.app, work, done) }
+	}
+	async(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
 		defer cancel()
-		err = fn(ctx)
+		if fn != nil {
+			err = fn(ctx)
+		}
 		if devices, readErr = a.source.Devices(ctx); readErr != nil {
 			return
 		}

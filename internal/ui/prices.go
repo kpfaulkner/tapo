@@ -29,6 +29,7 @@ type prices struct {
 
 	replaces  string // the date of the list being changed, or empty for a new one
 	before    string // what was entered when the list was opened
+	root      *ui.Container
 	date      *ui.DateField
 	supply    *ui.TextField
 	bill      *billFields
@@ -44,23 +45,49 @@ type prices struct {
 // back.
 func showPrices(app *ui.App, source Source, close func()) {
 	p := &prices{app: app, source: source, close: close}
-	if err := p.load(); err != nil {
-		p.show(price.List{}, "")
-		p.message.SetText("Could not read the prices: " + err.Error())
-		return
-	}
-	p.showNewest()
+	var book price.Book
+	var cycle price.Cycle
+	var err error
+	p.wait("Reading the prices...", func(ctx context.Context) { book, cycle, err = loadPrices(ctx, source) }, func() {
+		if err != nil {
+			p.show(price.List{}, "")
+			p.message.SetText("Could not read the prices: " + err.Error())
+			return
+		}
+		p.book, p.cycle = book, cycle
+		p.showNewest()
+	})
 }
 
-func (p *prices) load() error {
-	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
-	defer cancel()
-	var err error
-	if p.book, err = p.source.Prices(ctx); err != nil {
-		return err
+func loadPrices(ctx context.Context, source Source) (price.Book, price.Cycle, error) {
+	book, err := source.Prices(ctx)
+	if err != nil {
+		return nil, price.Cycle{}, err
 	}
-	p.cycle, err = p.source.Cycle(ctx)
-	return err
+	cycle, err := source.Cycle(ctx)
+	return book, cycle, err
+}
+
+// wait uses the database in the background, as that can take seconds while it is
+// locked. The screen only shows the text meanwhile, so that nothing can be typed
+// that would be lost, or saved twice. done has to show something else.
+func (p *prices) wait(text string, work func(context.Context), done func()) {
+	box := newBox(ui.VBox(12))
+	box.SetPadding(padding)
+	box.Add(ui.NewLabel("Prices", ui.LabelFont(ui.DefaultFont(24))))
+	box.Add(ui.NewLabel(text))
+	p.app.SetContent(box)
+	saveAsync(p.app, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
+		defer cancel()
+		work(ctx)
+	}, done)
+}
+
+// goBack shows what was entered again, and what went wrong.
+func (p *prices) goBack(problem string) {
+	p.app.SetContent(p.root)
+	p.message.SetText(problem)
 }
 
 func (p *prices) showNewest() {
@@ -84,6 +111,7 @@ func (p *prices) show(l price.List, replaces string) {
 	}
 
 	root := newBox(ui.VBox(12))
+	p.root = root
 	root.SetPadding(padding)
 	root.Add(ui.NewLabel("Prices", ui.LabelFont(ui.DefaultFont(24))))
 	if len(p.book) > 0 {
@@ -305,13 +333,22 @@ func (p *prices) removeSeason() {
 }
 
 func (p *prices) remove() {
-	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
-	defer cancel()
-	if err := errors.Join(p.source.DeletePrices(ctx, p.replaces), p.load()); err != nil {
-		p.message.SetText("Could not delete the prices: " + err.Error())
-		return
-	}
-	p.showNewest()
+	date := p.replaces
+	var book price.Book
+	var cycle price.Cycle
+	var err error
+	p.wait("Deleting the prices...", func(ctx context.Context) {
+		if err = p.source.DeletePrices(ctx, date); err == nil {
+			book, cycle, err = loadPrices(ctx, p.source)
+		}
+	}, func() {
+		if err != nil {
+			p.goBack("Could not delete the prices: " + err.Error())
+			return
+		}
+		p.book, p.cycle = book, cycle
+		p.showNewest()
+	})
 }
 
 func (p *prices) save() {
@@ -320,20 +357,25 @@ func (p *prices) save() {
 	if err == nil {
 		err = cycle.Check()
 	}
-	if err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
-		defer cancel()
-		// The prices can be refused, so they go first.
-		if err = p.source.SavePrices(ctx, l, p.replaces); err == nil {
-			p.replaces = l.StartsOn // if the rest fails, saving again replaces it
-			err = p.source.SaveCycle(ctx, cycle)
-		}
-	}
 	if err != nil {
 		p.message.SetText("Not saved: " + err.Error() + ".")
 		return
 	}
-	p.close()
+	replaces := p.replaces
+	p.wait("Saving the prices...", func(ctx context.Context) {
+		// The prices can be refused, so they go first.
+		if err = p.source.SavePrices(ctx, l, replaces); err == nil {
+			replaces = l.StartsOn // if the rest fails, saving again replaces it
+			err = p.source.SaveCycle(ctx, cycle)
+		}
+	}, func() {
+		p.replaces = replaces
+		if err != nil {
+			p.goBack("Not saved: " + err.Error() + ".")
+			return
+		}
+		p.close()
+	})
 }
 
 // list reads what has been entered.

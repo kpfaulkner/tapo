@@ -160,7 +160,7 @@ func (d *Data) save(fn func(context.Context) error) {
 	d.changes++
 	var state store.Backup
 	var err, readErr error
-	d.app.Async(func() {
+	saveAsync(d.app, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
 		defer cancel()
 		err = fn(ctx)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -149,10 +150,10 @@ func TestNoIconSetting(t *testing.T) {
 func TestLogin(t *testing.T) {
 	h := guitest.New(600, 400)
 	var got plug.Credentials
-	h.SetContent(NewLogin("Saved login was rejected", func(c plug.Credentials) error {
+	h.SetContent(NewLogin(h.App, "Saved login was rejected", func(c plug.Credentials) error {
 		got = c
 		return errors.New("store is locked")
-	}, nil))
+	}, func() { t.Error("closed without saving") }, nil))
 	wantTexts(t, h, "Saved login was rejected")
 	click(t, h, "Save")
 	wantTexts(t, h, "Enter both the email and the password.")
@@ -169,4 +170,44 @@ func TestLogin(t *testing.T) {
 		t.Errorf("got username %q and a password of %d characters", got.Username, len(got.Password))
 	}
 	wantTexts(t, h, "store is locked")
+}
+
+// Saving the login can take seconds, in which the window must go on.
+func TestLoginSavesInTheBackground(t *testing.T) {
+	h := guitest.New(600, 400)
+	release := make(chan error)
+	var tries atomic.Int32
+	saved, cancelled := 0, 0
+	h.SetContent(NewLogin(h.App, "", func(plug.Credentials) error {
+		tries.Add(1)
+		return <-release
+	}, func() { saved++ }, func() { cancelled++ }))
+	click(t, h, "Email")
+	h.TypeText("me@example.com").Step()
+	click(t, h, "Password")
+	h.TypeText("Secret").Step()
+	for try, problem := range []error{errors.New("store is locked"), nil} {
+		h.HoldAsync(true)
+		click(t, h, "Save")
+		wantTexts(t, h, "Saving...")
+		click(t, h, "Save") // neither does anything now
+		click(t, h, "Cancel")
+		h.TypeKey(render.KeyEnter)
+		h.Step()
+		if saved+cancelled > 0 {
+			t.Errorf("closed while saving: saved %d times, cancelled %d times", saved, cancelled)
+		}
+		release <- problem
+		h.HoldAsync(false)
+		h.Step()
+		if n := int(tries.Load()); n != try+1 {
+			t.Errorf("saved %d times, want %d", n, try+1)
+		}
+		if problem != nil {
+			wantTexts(t, h, problem.Error())
+		}
+	}
+	if saved != 1 || cancelled != 0 {
+		t.Errorf("saved %d times and cancelled %d times, want 1 and 0", saved, cancelled)
+	}
 }

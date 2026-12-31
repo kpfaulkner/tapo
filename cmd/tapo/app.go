@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/kpfaulkner/guie/ui"
 
@@ -23,6 +24,9 @@ import (
 	tapoui "github.com/kpfaulkner/tapo/internal/ui"
 	"github.com/kpfaulkner/tapo/internal/version"
 )
+
+// restartTimeout is how long asking the recorder to start again can take.
+const restartTimeout = 10 * time.Second
 
 // application is the program with a window.
 type application struct {
@@ -39,7 +43,8 @@ type application struct {
 	unwatch   func()         // stops watcher.Run, or nil if it is not running
 	watched   chan struct{}  // closed when watcher.Run has returned
 	restoring sync.WaitGroup
-	stopped   bool // the recorder, for a restore
+	stopped   bool      // the recorder, for a restore
+	newLogin  time.Time // when the recorder was asked to start again with one, or zero
 }
 
 func runApp(ctx context.Context, s settings) error {
@@ -123,6 +128,7 @@ func (a *application) begin(ctx context.Context, note string) {
 // finish ends everything after the window has closed.
 func (a *application) finish() error {
 	a.restoring.Wait()
+	tapoui.WaitForSaves()
 	if a.db == nil {
 		return nil
 	}
@@ -131,12 +137,24 @@ func (a *application) finish() error {
 		a.stopFollowing()
 		if !a.keeps() {
 			err = a.watcher.Stop()
+		} else if time.Since(a.newLogin) < time.Minute {
+			err = a.restartRecorder()
 		}
 	} else if a.stopped && a.keeps() {
 		err = a.watcher.Start() // the window was closed before that happened
 	}
-	a.stopped = false
+	a.stopped, a.newLogin = false, time.Time{}
 	return errors.Join(err, a.db.Close())
+}
+
+// restartRecorder makes sure that the recorder goes on with a login that was
+// changed just before the window closed. It was asked to stop, but the watcher may
+// not have started it again.
+func (a *application) restartRecorder() error {
+	if paused, err := a.db.Paused(context.Background()); err != nil || paused {
+		return err // the user has stopped it since
+	}
+	return errors.Join(a.watcher.Stop(), a.watcher.Start())
 }
 
 // follow shows what the recorder reports, and starts it if needed.
@@ -196,17 +214,18 @@ func (a *application) showLogin(ctx context.Context, problem string) {
 	if a.window != nil {
 		cancel = func() { a.showWindow(ctx) }
 	}
-	a.app.SetContent(tapoui.NewLogin(problem, func(c plug.Credentials) error {
+	watcher := a.watcher
+	a.app.SetContent(tapoui.NewLogin(a.app, problem, func(c plug.Credentials) error {
 		if _, ok := creds.FromEnv(); ok {
 			return errors.New("TAPO_USERNAME and TAPO_PASSWORD are set, and are used instead. Remove them first.")
 		}
 		if err := creds.Save(c); err != nil {
 			return err
 		}
-		if err := a.watcher.Restart(ctx); err != nil {
-			return err
-		}
-		a.showWindow(ctx)
-		return nil
-	}, cancel))
+		// Also when the window closes meanwhile, which ends ctx.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartTimeout)
+		defer cancel()
+		a.newLogin = time.Now()
+		return watcher.Restart(ctx)
+	}, func() { a.showWindow(ctx) }, cancel))
 }

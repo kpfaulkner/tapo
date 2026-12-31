@@ -276,7 +276,7 @@ func (f *noteForm) store(problem string, change func(context.Context) error) {
 	enable(false)
 	f.message.SetText("")
 	var err error
-	f.app.Async(func() {
+	saveAsync(f.app, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 		defer cancel()
 		err = change(ctx)

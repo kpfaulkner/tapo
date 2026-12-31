@@ -273,7 +273,7 @@ func (f *ruleForm) submit() {
 		return
 	}
 	f.save.SetEnabled(false)
-	f.app.Async(func() {
+	saveAsync(f.app, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 		defer cancel()
 		err = f.source.SaveRule(ctx, r)

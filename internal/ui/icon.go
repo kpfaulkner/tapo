@@ -13,6 +13,7 @@ const iconHint = "New icons are behind the arrow beside the clock. Drag it from 
 // iconSetting is the choice whether to show an icon beside the clock. While it
 // is new, there is a hint, as Windows hides new icons.
 type iconSetting struct {
+	app     *ui.App
 	source  Source
 	problem func(string) // shows a problem, or none
 
@@ -22,10 +23,11 @@ type iconSetting struct {
 
 	saved   store.Icon
 	setting bool // the checkbox is being changed here, not by the user
+	saving  bool // a change by the user, so what is shown is newer than what is saved
 }
 
-func newIconSetting(source Source, problem func(string)) *iconSetting {
-	s := &iconSetting{source: source, problem: problem, hint: newBox(ui.HBox(12)),
+func newIconSetting(app *ui.App, source Source, problem func(string)) *iconSetting {
+	s := &iconSetting{app: app, source: source, problem: problem, hint: newBox(ui.HBox(12)),
 		checkbox: ui.NewCheckbox("Show an icon beside the clock"), saved: store.Icon{Hinted: true}}
 	s.checkbox.SetEnabled(false) // until the setting is known
 	s.checkbox.OnChange(func(on bool) {
@@ -36,20 +38,36 @@ func newIconSetting(source Source, problem func(string)) *iconSetting {
 	return s
 }
 
+// save saves the setting in the background. It can't be changed again until that is
+// done, as the changes could be saved in another order.
 func (s *iconSetting) save(i store.Icon) {
-	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
-	defer cancel()
-	if err := s.source.SetIcon(ctx, i); err != nil {
-		s.problem("Could not change that: " + err.Error())
-		i = s.saved
-	} else {
-		s.problem("")
+	if s.saving {
+		return
 	}
-	s.show(i)
+	s.saving = true
+	s.checkbox.SetEnabled(false)
+	var err error
+	saveAsync(s.app, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
+		defer cancel()
+		err = s.source.SetIcon(ctx, i)
+	}, func() {
+		s.saving = false
+		if err != nil {
+			s.problem("Could not change that: " + err.Error())
+			i = s.saved
+		} else {
+			s.problem("")
+		}
+		s.show(i)
+	})
 }
 
-// show shows the setting as it is saved.
+// show shows the setting as it is saved, unless the user has just changed it.
 func (s *iconSetting) show(i store.Icon) {
+	if s.saving {
+		return
+	}
 	s.saved = i
 	s.setting = true
 	s.checkbox.SetChecked(i.Shown)

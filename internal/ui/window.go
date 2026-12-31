@@ -111,7 +111,7 @@ func NewWindow(app *ui.App, o Options) *Window {
 	})
 	bar := newBox(ui.HBox(12))
 	if o.Icon {
-		w.icon = newIconSetting(o.Source, func(problem string) { w.problem = problem })
+		w.icon = newIconSetting(app, o.Source, func(problem string) { w.problem = problem })
 		choices := newBox(ui.HBox(24))
 		choices.Add(keep)
 		choices.Add(w.icon.checkbox)

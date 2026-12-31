@@ -174,7 +174,7 @@ This is all in `cmd/tapo`:
 2. `open` opens the database and makes a `recorder.Watcher`.
 3. `begin` shows the login form if there is no saved login, and otherwise calls `showWindow`.
 4. `showWindow` builds the main window the first time, and calls `follow`. That starts the goroutine which reads the database every second.
-5. When the window closes, `finish` stops the recorder, unless the user chose to keep it running, and closes the database.
+5. When the window closes, `finish` waits for changes that are still being saved (`ui.WaitForSaves`), stops the recorder, unless the user chose to keep it running, and closes the database.
 
 If the database can't be opened, `showFailure` shows why, and offers to restore a backup.
 
@@ -804,6 +804,8 @@ Widgets may only be used from the UI goroutine. There are two ways to get there:
 
 - `app.Do(fn)` runs a function on it. The `Watcher` uses this to deliver a `Snapshot`.
 - `app.Async(work, done)` runs `work` in the background and then `done` on the UI goroutine.
+
+Everything that uses the database goes through `Async`, as it can have to wait for seconds while another program has the database locked. Anything that could be lost or saved twice meanwhile is switched off: buttons are disabled, and the prices screen shows only what it is doing (`prices.wait`). A change is saved with `saveAsync`, which is `Async` that the program waits for before it ends.
 
 Nearly every tab uses the same pattern for loading:
 
