@@ -45,14 +45,21 @@ func NewRecorder(s Saver) *Recorder {
 	return &Recorder{saver: s, pending: map[string]*minute{}}
 }
 
-// Add records a poll, and saves the minutes of any plug that are over by then.
-// saved is how many were saved. Failed polls are not recorded. A minute that
+// Add records a poll, and saves the minutes of any plug that are over by then, or
+// are from before the clock was set back. saved is how many were saved. Failed polls are not recorded. A minute that
 // cannot be saved is lost, so that a broken database does not use up memory.
 func (r *Recorder) Add(s monitor.Status) (saved int, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	start := s.Time.Truncate(time.Minute)
-	saved, err = r.save(func(m *minute) bool { return m.start.Before(start) })
+	saved, err = r.save(func(mac string, m *minute) bool {
+		if mac == s.Info.MAC {
+			return !m.start.Equal(start)
+		}
+		// Another plug can already be in the next minute, as they are polled at the
+		// same time. Further ahead means that the clock was set back.
+		return m.start.Before(start) || m.start.After(start.Add(time.Minute))
+	})
 	if s.Err != nil {
 		return saved, err
 	}
@@ -85,15 +92,15 @@ func (r *Recorder) Add(s monitor.Status) (saved int, err error) {
 func (r *Recorder) Flush() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, err := r.save(func(*minute) bool { return true })
+	_, err := r.save(func(string, *minute) bool { return true })
 	return err
 }
 
-func (r *Recorder) save(due func(*minute) bool) (int, error) {
+func (r *Recorder) save(due func(mac string, m *minute) bool) (int, error) {
 	saved := 0
 	var errs []error
 	for mac, m := range r.pending {
-		if !due(m) {
+		if !due(mac, m) {
 			continue
 		}
 		delete(r.pending, mac)

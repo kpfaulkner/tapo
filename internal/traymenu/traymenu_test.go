@@ -46,6 +46,24 @@ func TestMake(t *testing.T) {
 	}
 }
 
+func TestPlugsWithTheSameName(t *testing.T) {
+	with := func(mac string, s monitor.Status) monitor.Status {
+		s.Info.MAC = mac
+		return s
+	}
+	nameless := with("d", status("", 1000, 0))
+	nameless.Addr = "192.0.2.1"
+	got := Make([]monitor.Status{
+		with("a", status("Heater", 900_000, 0)), offline(with("b", status("Heater", 0, 0))),
+		with("c", status("Lamp", 7400, 0)), nameless,
+		status("Heater", 2000, 0), // its MAC address is not known yet
+	}, "", 0).Plugs
+	want := []Plug{{"Heater (a)", "900 W"}, {"Lamp", "7.4 W"}, {"Heater", "2.0 W"}, {"192.0.2.1", "1.0 W"}, {"Heater (b)", "not online"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestPlugs(t *testing.T) {
 	nameless := status("", 50_000, 0)
 	nameless.Addr = "192.0.2.1"

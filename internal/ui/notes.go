@@ -172,7 +172,7 @@ func openNote(app *ui.App, source GraphSource, devices []store.Device, n store.N
 
 	macs, names := []string{""}, []string{allPlugsName}
 	for _, d := range devices {
-		macs, names = append(macs, d.MAC), append(names, deviceName(devices, d))
+		macs, names = append(macs, d.MAC), append(names, plugName(devices, d.MAC))
 	}
 	if !slices.Contains(macs, n.MAC) {
 		macs, names = append(macs, n.MAC), append(names, n.MAC)

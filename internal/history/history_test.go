@@ -85,3 +85,43 @@ func TestReportsProblems(t *testing.T) {
 		t.Error("no MAC address: want an error")
 	}
 }
+
+// When the clock is set back, the minutes from before that must not wait until it
+// has caught up, or everything until then ends up in one of them.
+func TestClockSetBack(t *testing.T) {
+	f := &fakeSaver{rows: map[string][]store.Minute{}}
+	r := NewRecorder(f)
+	const hour = 3600
+	for _, s := range []monitor.Status{
+		poll("a", 2*hour, 1000, 1), poll("gone", 2*hour, 500, 7),
+		poll("a", 0, 2000, 2), poll("a", 30, 4000, 3), // two hours back
+		poll("a", 60, 5000, 4),
+	} {
+		if _, err := r.Add(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string][]store.Minute{
+		"a":    {row(120, 1, 1000, 1000, 1), row(0, 2, 3000, 4000, 3)},
+		"gone": {row(120, 1, 500, 500, 7)}, // although it doesn't answer any more
+	}
+	if !reflect.DeepEqual(f.rows, want) {
+		t.Errorf("got %+v, want %+v", f.rows, want)
+	}
+}
+
+// Plugs are polled at the same time, so a poll from just before a minute ends can
+// arrive after one from the next. That is not a clock that was set back.
+func TestPollsAcrossTheEndOfAMinute(t *testing.T) {
+	f := &fakeSaver{rows: map[string][]store.Minute{}}
+	r := NewRecorder(f)
+	for _, s := range []monitor.Status{poll("a", 60, 1000, 1), poll("b", 59, 500, 7), poll("a", 65, 3000, 2)} {
+		if _, err := r.Add(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string][]store.Minute{"b": {row(0, 1, 500, 500, 7)}}
+	if !reflect.DeepEqual(f.rows, want) {
+		t.Errorf("got %+v, want %+v", f.rows, want)
+	}
+}

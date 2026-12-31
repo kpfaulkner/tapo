@@ -39,6 +39,7 @@ func (c *Costs) showBill(b graph.Bill, now time.Time) {
 	if b.Priced {
 		c.note.SetText(partlyText(b.Costs, now))
 	}
+	names := costNames(b.Costs)
 	rows := make([][]string, len(b.Plugs))
 	for i, p := range b.Plugs {
 		cost, estimate := noValue, noValue
@@ -50,7 +51,7 @@ func (c *Costs) showBill(b graph.Bill, now time.Time) {
 		} else if b.HasEstimate() {
 			estimate = "Too new"
 		}
-		rows[i] = []string{costName(p), formatKWh(p.KWh), cost, estimate}
+		rows[i] = []string{names[i], formatKWh(p.KWh), cost, estimate}
 	}
 	c.setRows(rows)
 }

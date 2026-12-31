@@ -16,6 +16,8 @@ func (*fakePlug) Info(context.Context) (plug.Info, error) {
 	return plug.Info{Name: "Fridge", Model: "P110M", Firmware: "1.4.1"}, nil
 }
 
+func (*fakePlug) Protocol() string { return "KLAP" }
+
 func (*fakePlug) Read(context.Context) (plug.Reading, error) {
 	return plug.Reading{Usage: &plug.Usage{TodayWh: 30, MonthWh: 900}}, nil
 }

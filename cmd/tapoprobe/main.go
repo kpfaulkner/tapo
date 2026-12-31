@@ -18,6 +18,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -30,6 +31,14 @@ import (
 )
 
 const readTimeout = 25 * time.Second
+
+// probe is the program, with what it needs from outside.
+type probe struct {
+	out      io.Writer // written to by all plugs at once
+	discover func(ctx context.Context) ([]plug.Found, error)
+	login    func() (plug.Credentials, error)
+	connect  func(host string, account plug.Credentials) source
+}
 
 func main() {
 	discoverOnly := flag.Bool("discover", false, "list devices and exit, without logging in")
@@ -46,8 +55,10 @@ func main() {
 		return
 	}
 
+	p := probe{out: os.Stdout, discover: plug.Discover, login: creds.Get,
+		connect: func(host string, account plug.Credentials) source { return plug.NewClient(host, account) }}
 	read := func(ctx context.Context, host string, account plug.Credentials) error {
-		return poll(ctx, host, account, *interval)
+		return p.poll(ctx, host, account, *interval)
 	}
 	if (*historyOnly || *powerOnly) && (*days < 1 || *hours < 1 || *interval != 0 || *historyOnly && *powerOnly) {
 		fmt.Fprintln(os.Stderr, "tapoprobe: use one of -history and -power, with at least 1 for -days and -hours, and no -interval")
@@ -55,14 +66,14 @@ func main() {
 	}
 	if *powerOnly {
 		read = func(ctx context.Context, host string, account plug.Credentials) error {
-			return remembered(ctx, host, account, func(ctx context.Context, c source, now time.Time) (string, error) {
+			return p.remembered(ctx, host, account, func(ctx context.Context, c source, now time.Time) (string, error) {
 				return readPower(ctx, c, *hours, now)
 			})
 		}
 	}
 	if *historyOnly {
 		read = func(ctx context.Context, host string, account plug.Credentials) error {
-			return remembered(ctx, host, account, func(ctx context.Context, c source, now time.Time) (string, error) {
+			return p.remembered(ctx, host, account, func(ctx context.Context, c source, now time.Time) (string, error) {
 				return readHistory(ctx, c, *days, now)
 			})
 		}
@@ -70,7 +81,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, flag.Args(), *discoverOnly, *wait, read); err != nil {
+	if err := p.run(ctx, flag.Args(), *discoverOnly, *wait, read); err != nil {
 		fmt.Fprintln(os.Stderr, "tapoprobe:", err)
 		os.Exit(1)
 	}
@@ -78,30 +89,30 @@ func main() {
 
 // run finds the plugs, unless hosts names them, and calls read for all of them at
 // once.
-func run(ctx context.Context, hosts []string, discoverOnly bool, wait time.Duration,
+func (p probe) run(ctx context.Context, hosts []string, discoverOnly bool, wait time.Duration,
 	read func(ctx context.Context, host string, account plug.Credentials) error) error {
 	if discoverOnly || len(hosts) == 0 {
 		dctx, cancel := context.WithTimeout(ctx, wait)
-		found, err := plug.Discover(dctx)
+		found, err := p.discover(dctx)
 		cancel()
 		if err != nil {
 			return err
 		}
 		for _, f := range found {
-			fmt.Printf("found %-15s  %-12s %-18s %s\n", f.Addr, f.Model, f.Type, f.Protocol)
-			if len(flag.Args()) == 0 && f.HasEnergyMonitoring() {
+			fmt.Fprintf(p.out, "found %-15s  %-12s %-18s %s\n", f.Addr, f.Model, f.Type, f.Protocol)
+			if f.HasEnergyMonitoring() {
 				hosts = append(hosts, f.Addr.String())
 			}
 		}
 		if discoverOnly {
-			fmt.Printf("%d device(s)\n", len(found))
+			fmt.Fprintf(p.out, "%d device(s)\n", len(found))
 			return nil
 		}
 	}
 	if len(hosts) == 0 {
 		return errors.New("no energy monitoring plugs found; try passing their IP addresses")
 	}
-	account, err := creds.Get()
+	account, err := p.login()
 	if err != nil {
 		return err
 	}
@@ -126,16 +137,16 @@ func run(ctx context.Context, hosts []string, discoverOnly bool, wait time.Durat
 
 // poll prints readings from one plug until ctx is done, or once if interval is
 // zero. It gives up if the plug rejects the credentials.
-func poll(ctx context.Context, host string, account plug.Credentials, interval time.Duration) error {
-	c := plug.NewClient(host, account)
+func (p probe) poll(ctx context.Context, host string, account plug.Credentials, interval time.Duration) error {
+	c := p.connect(host, account)
 	name := ""
 	for {
-		err := sample(ctx, c, host, &name)
+		err := p.sample(ctx, c, host, &name)
 		if ctx.Err() != nil {
 			return nil
 		}
 		if err != nil {
-			fmt.Printf("%s  %-15s  ERROR %s\n", stamp(), host, strings.ReplaceAll(err.Error(), "\n", "; "))
+			fmt.Fprintf(p.out, "%s  %-15s  ERROR %s\n", stamp(), host, strings.ReplaceAll(err.Error(), "\n", "; "))
 		}
 		if interval <= 0 || errors.Is(err, plug.ErrAuthRejected) {
 			return err
@@ -148,7 +159,7 @@ func poll(ctx context.Context, host string, account plug.Credentials, interval t
 	}
 }
 
-func sample(ctx context.Context, c *plug.Client, host string, name *string) error {
+func (p probe) sample(ctx context.Context, c source, host string, name *string) error {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	if *name == "" {
@@ -157,7 +168,7 @@ func sample(ctx context.Context, c *plug.Client, host string, name *string) erro
 			return err
 		}
 		*name = info.Name
-		fmt.Printf("%s  %-15s  %q %s, firmware %s, %s, on=%t\n",
+		fmt.Fprintf(p.out, "%s  %-15s  %q %s, firmware %s, %s, on=%t\n",
 			stamp(), host, info.Name, info.Model, info.Firmware, c.Protocol(), info.On)
 	}
 	r, err := c.Read(ctx)
@@ -171,7 +182,7 @@ func sample(ctx context.Context, c *plug.Client, host string, name *string) erro
 	if u := r.Usage; u != nil {
 		line += fmt.Sprintf("  today %.3f kWh  month %.3f kWh", float64(u.TodayWh)/1000, float64(u.MonthWh)/1000)
 	}
-	fmt.Println(line)
+	fmt.Fprintln(p.out, line)
 	return nil
 }
 

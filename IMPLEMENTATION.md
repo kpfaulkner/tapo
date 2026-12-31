@@ -111,7 +111,7 @@ cmd/tapo --> ui --> graph --> price
    |                 |
    |                 +--> alert, store, traymenu
    +--> backup --> store
-   +--> tray --> traymenu, appicon
+   +--> tray --> traymenu (--> store), appicon
    +--> creds, autostart, sim
 ```
 
@@ -182,7 +182,7 @@ If the database can't be opened, `showFailure` shows why, and offers to restore 
 
 `runRecorder` goes through these steps:
 
-1. Open the database. If that fails, `logFailure` writes the reason to `recorder.log`, as nobody sees the error otherwise.
+1. Open the database. If this or one of the next two steps fails, `logFailure` writes the reason to `recorder.log`, as nobody sees the error otherwise.
 2. Take the lock with `recorder.Lock`. If another recorder has it, end quietly.
 3. Open the log and, on Windows, make the tray icon.
 4. `record` loads the login, sets up a `recorder.Config` and calls `recorder.Run`, which only returns when it is time to stop.
@@ -374,7 +374,7 @@ type Snapshot struct {
 
 It also looks after the recorder:
 
-- The recorder counts as running if it was seen in the last 15 seconds (`staleAfter`).
+- The recorder counts as running if it was seen in the last 15 seconds (`staleAfter`). Seen further in the future means that the clock was set back since, so that doesn't count.
 - If it is not running, `Watcher.Start` starts it, at most 3 times in a row and 10 seconds apart. After that the window points to `recorder.log`.
 - If the user stopped it from the tray menu, it is *paused* and is not started again until the window is opened again.
 
@@ -488,6 +488,7 @@ The connection settings are in `dsn`:
 This is `history.Recorder`. It keeps an unfinished `minute` for each plug, by MAC address.
 
 - `Add` first saves every minute that is over, for all plugs, and then adds the new poll. Even a failed poll moves time forward this way, but it is not counted in the averages.
+- If the clock is set back, `Add` also saves the minutes that are now in the future. Otherwise they would collect every poll until the clock has caught up.
 - `Flush` saves what is unfinished when the recorder stops. If it starts again within the same minute, `store.Store.Save` merges the two parts, weighted by their number of samples.
 - A minute that can't be saved is dropped, and the problem is shown in the window. Otherwise a broken database would slowly fill the memory.
 
@@ -1026,7 +1027,7 @@ macOS runners cost much more, so that job only runs for a tag, and after everyth
 
 **In short:** This is a list of starting points. In most cases the compiler or a test points out what was forgotten, but not always.
 
-**Store something new.** Add a migration at the end of `migrations` in `internal/store/store.go`, never change an existing one, and add functions to `Store`. If the window uses them, add them to `ui.Source`. Remember that older versions of the app can't open the database after that.
+**Store something new.** Add a migration at the end of `migrations` in `internal/store/store.go`, never change an existing one, and add functions to `Store`. `TestUpgradeFromEveryVersion` fails until it also covers the new version. If the window uses them, add them to `ui.Source`. Remember that older versions of the app can't open the database after that.
 
 **Record another value from the plugs.** Add it to `plug.Usage` or `plug.Meter`, then to `history.minute`, `store.Minute`, and `Save` and `Minutes`. To show it live, also change `store.Live`, `liveOf` and `statusOf`.
 

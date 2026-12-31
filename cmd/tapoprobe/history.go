@@ -14,14 +14,15 @@ type source interface {
 	Info(ctx context.Context) (plug.Info, error)
 	Read(ctx context.Context) (plug.Reading, error)
 	History(ctx context.Context, last time.Time, days int) (plug.History, error)
+	Protocol() string
 	PowerHistory(ctx context.Context, from, to time.Time) ([]plug.PowerPoint, error)
 }
 
 // remembered prints something that a plug remembers. read returns that, also if it
 // fails halfway.
-func remembered(ctx context.Context, host string, account plug.Credentials,
+func (p probe) remembered(ctx context.Context, host string, account plug.Credentials,
 	read func(ctx context.Context, c source, now time.Time) (string, error)) error {
-	c := plug.NewClient(host, account)
+	c := p.connect(host, account)
 	out, err := about(ctx, c, host)
 	if err == nil {
 		var more string
@@ -31,7 +32,7 @@ func remembered(ctx context.Context, host string, account plug.Credentials,
 	if err != nil {
 		out += fmt.Sprintf("%-15s  ERROR %s\n", host, strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
-	fmt.Print(out) // at once, as other plugs print too
+	fmt.Fprint(p.out, out) // at once, as other plugs print too
 	return err
 }
 

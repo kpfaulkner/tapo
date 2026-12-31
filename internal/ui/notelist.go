@@ -127,15 +127,7 @@ func (l *NoteList) fill() {
 	selected := -1
 	words := strings.Fields(strings.ToLower(l.search.Text()))
 	for _, n := range l.notes {
-		row := []string{n.At.Format("Mon 2 Jan 2006 15:04"), allPlugsName, n.Text}
-		if n.MAC != "" {
-			row[1] = n.MAC // unless the plug is known
-		}
-		for _, d := range l.devices {
-			if d.MAC == n.MAC {
-				row[1] = deviceName(l.devices, d)
-			}
-		}
+		row := []string{n.At.Format("Mon 2 Jan 2006 15:04"), plugName(l.devices, n.MAC), n.Text}
 		if !matches(strings.ToLower(strings.Join(row, "\n")), words) {
 			continue
 		}

@@ -2,6 +2,7 @@ package recorder
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -382,6 +383,37 @@ func TestStaleRecorderShowsNoLiveValues(t *testing.T) {
 	s, running, err := NewWatcher(db, path, nil).snapshot(t.Context())
 	if err != nil || running || len(s.Plugs) != 1 || !errors.Is(s.Plugs[0].Err, ErrNotRunning) {
 		t.Errorf("got %+v, running %t, error %v", s, running, err)
+	}
+}
+
+// After the clock was set back, a recorder that has ended was last seen in the
+// future. It must be started again, and not when the clock has caught up.
+func TestRecorderSeenInTheFuture(t *testing.T) {
+	db, path := openDB(t)
+	for _, tt := range []struct {
+		ahead time.Duration
+		want  bool
+	}{{0, true}, {5 * time.Second, true}, {2 * time.Hour, false}, {-2 * time.Hour, false}} {
+		if err := db.StartRecorder(t.Context(), ""); err != nil {
+			t.Fatal(err)
+		}
+		change(t, path, "UPDATE recorder SET seen_at = seen_at + ?", int64(tt.ahead/time.Second))
+		if _, running, err := NewWatcher(db, path, nil).snapshot(t.Context()); err != nil || running != tt.want {
+			t.Errorf("seen %v ahead: running %t, error %v; want %t", tt.ahead, running, err, tt.want)
+		}
+	}
+}
+
+// change changes the database in a way that the store can't.
+func change(t *testing.T, path, statement string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(statement, args...); err != nil {
+		t.Fatal(err)
 	}
 }
 

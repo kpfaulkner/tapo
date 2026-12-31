@@ -42,6 +42,8 @@ func runRecorder(ctx context.Context, s settings) error {
 		return nil
 	}
 	if err != nil {
+		err = fmt.Errorf("lock the database: %w", err)
+		logFailure(s, err)
 		return err
 	}
 	defer func() { _ = lock.Close() }()
@@ -58,6 +60,8 @@ func runRecorder(ctx context.Context, s settings) error {
 	if tray.Supported {
 		setting, err := db.Icon(ctx)
 		if err != nil {
+			err = fmt.Errorf("read the icon setting: %w", err)
+			logFailure(s, err)
 			return err
 		}
 		icon := tray.New(s.title(), setting.Shown, iconActions(ctx, s, db, logger))

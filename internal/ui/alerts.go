@@ -239,17 +239,12 @@ func (a *Alerts) rule() (alert.Rule, bool) {
 
 func (a *Alerts) name(mac string) string { return plugName(a.devices, mac) }
 
-// plugName returns the name of a plug, or its address if it has none.
+// plugName is store.PlugName, or says that it is all plugs if mac is empty.
 func plugName(devices []store.Device, mac string) string {
 	if mac == "" {
 		return allPlugsName
 	}
-	for _, d := range devices {
-		if d.MAC == mac && d.Name != "" {
-			return d.Name
-		}
-	}
-	return mac
+	return store.PlugName(devices, mac)
 }
 
 // formatUnseen says how many alerts are new.

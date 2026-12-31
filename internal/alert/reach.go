@@ -1,6 +1,7 @@
 package alert
 
 import (
+	"cmp"
 	"slices"
 	"time"
 )
@@ -94,12 +95,7 @@ func (r *Reach) Check(now time.Time, answers map[string]bool, rules []Rule, aler
 		}
 		return []Missing{{}}
 	}
-	slices.SortFunc(due, func(a, b Missing) int {
-		if a.MAC < b.MAC {
-			return -1
-		}
-		return 1
-	})
-	// One plug can have two such rules, and one for all plugs.
+	// One plug can have two such rules, and one for all plugs. The first is kept.
+	slices.SortStableFunc(due, func(a, b Missing) int { return cmp.Compare(a.MAC, b.MAC) })
 	return slices.CompactFunc(due, func(a, b Missing) bool { return a.MAC == b.MAC })
 }

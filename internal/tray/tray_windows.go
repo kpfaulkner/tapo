@@ -139,8 +139,19 @@ type notifyIconData struct {
 	balloonIcon      windows.Handle
 }
 
+// system is what the icon asks of Windows that shows on the screen. Tests replace
+// it.
+type system struct {
+	notifyIcon  func(action uintptr, d *notifyIconData) error
+	switchedOff func() bool
+	// choose shows a menu at a place on the screen, and returns what is chosen, or 0.
+	choose func(hwnd windows.HWND, menu uintptr, x, y int32) uintptr
+	ask    func(title, question string) bool
+}
+
 // Tray is an icon beside the clock.
 type Tray struct {
+	system
 	name    string
 	actions Actions
 	done    chan struct{} // closed when the thread has ended
@@ -167,7 +178,11 @@ type Tray struct {
 // New makes an icon with a name, which is there if shown is true. A problem does
 // not stop the rest of the program.
 func New(name string, shown bool, a Actions) *Tray {
-	t := &Tray{name: name, shown: shown, actions: a, done: make(chan struct{})}
+	return newTray(name, shown, a, system{notifyIcon, switchedOff, choose, ask})
+}
+
+func newTray(name string, shown bool, a Actions, s system) *Tray {
+	t := &Tray{system: s, name: name, shown: shown, actions: a, done: make(chan struct{})}
 	ready := make(chan struct{})
 	go t.run(ready)
 	<-ready
@@ -326,7 +341,7 @@ func (t *Tray) update() error {
 	}
 	d := t.data()
 	t.describe(&d)
-	if err := notifyIcon(nimModify, &d); err != nil {
+	if err := t.notifyIcon(nimModify, &d); err != nil {
 		// It is gone, for example as Explorer did not answer in time earlier.
 		t.added = false
 		return t.add()
@@ -365,7 +380,7 @@ func (t *Tray) describe(d *notifyIconData) {
 // remove removes the icon. t.mu must be held.
 func (t *Tray) remove() {
 	d := t.data()
-	_ = notifyIcon(nimDelete, &d)
+	_ = t.notifyIcon(nimDelete, &d)
 	t.added = false
 }
 
@@ -443,16 +458,16 @@ func (t *Tray) add() error {
 	// Windows also says that the taskbar is new when only the scaling of the
 	// screen has changed. The icon can then still be there, and adding it fails.
 	d := t.data()
-	_ = notifyIcon(nimDelete, &d)
+	_ = t.notifyIcon(nimDelete, &d)
 	d.flags, d.callbackMessage = nifMessage, wmIcon
 	t.describe(&d)
-	if err := notifyIcon(nimAdd, &d); err != nil {
+	if err := t.notifyIcon(nimAdd, &d); err != nil {
 		return err
 	}
 	t.added = true
 	d = t.data()
 	d.version = notifyIconVersion4
-	return notifyIcon(nimSetVersion, &d)
+	return t.notifyIcon(nimSetVersion, &d)
 }
 
 var errSwitchedOff = errors.New("they are switched off in Windows. Turn them on in Settings, System, Notifications")
@@ -499,8 +514,8 @@ func (t *Tray) Notify(title, text string) error {
 	d.balloonIcon = icon
 	setText(d.infoTitle[:], title)
 	setText(d.info[:], text)
-	err := notifyIcon(nimModify, &d)
-	if err == nil && switchedOff() {
+	err := t.notifyIcon(nimModify, &d)
+	if err == nil && t.switchedOff() {
 		err = errSwitchedOff
 	}
 	if err != nil {

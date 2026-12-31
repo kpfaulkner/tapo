@@ -200,6 +200,30 @@ func TestReach(t *testing.T) {
 	check("two rules at once", r.run(100, answers{"a": false, "b": true}), "a")
 }
 
+// If a plug breaks two rules at once, the alert is about the first of them.
+func TestReachUsesTheFirstRule(t *testing.T) {
+	r := &reachTest{now: start}
+	rules := []Rule{{ID: 1, Kind: Unreachable, For: time.Hour}, {ID: 2, Kind: Unreachable, For: time.Hour}}
+	answers := map[string]bool{"works": true}
+	for i := range 30 { // enough for sorting to move equal ones
+		answers[string(rune('A'+i))] = false
+	}
+	never := func(int64, string) bool { return false }
+	var got []Missing
+	for range 3601 {
+		r.now = r.now.Add(time.Second)
+		got = append(got, r.reach.Check(r.now, answers, rules, never)...)
+	}
+	if len(got) != 30 {
+		t.Fatalf("%d alerts, want 30", len(got))
+	}
+	for i, m := range got {
+		if m.MAC != string(rune('A'+i)) || m.Rule.ID != 1 {
+			t.Errorf("alert %d is about %s and rule %d, want %c and rule 1", i, m.MAC, m.Rule.ID, 'A'+i)
+		}
+	}
+}
+
 func TestTexts(t *testing.T) {
 	at := time.Date(2026, 12, 24, 14, 10, 0, 0, time.Local)
 	for _, c := range []struct {

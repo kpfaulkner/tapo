@@ -196,16 +196,11 @@ func (a *alerts) checkReach(ctx context.Context, now time.Time, rules []alert.Ru
 func (a *alerts) raise(ctx context.Context, rule alert.Rule, mac string, at time.Time, text string) error {
 	title := "All plugs"
 	if mac != "" {
-		title = mac
 		devices, err := a.DB.Devices(ctx)
 		if err != nil {
 			a.Log.Print("read the name of a plug: ", err)
 		}
-		for _, d := range devices {
-			if d.MAC == mac && d.Name != "" {
-				title = d.Name
-			}
-		}
+		title = store.PlugName(devices, mac)
 	}
 	a.Log.Printf("alert: %s: %s", title, text)
 	err := a.write(func(ctx context.Context) error {

@@ -92,6 +92,27 @@ func TestAlertsLikeTheTrial(t *testing.T) {
 	}
 }
 
+// An alert says which plug it is about, also if another has the same name.
+func TestAlertTitleOfPlugsWithTheSameName(t *testing.T) {
+	db, _ := openDB(t)
+	for _, mac := range []string{"a", "b"} {
+		if err := db.Save(t.Context(), store.Device{MAC: mac, Name: "Heater"}, store.Minute{Start: time.Now(), Samples: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var shown string
+	r := newRecorder(Config{DB: db, Log: log.New(io.Discard, "", 0), Notify: func(title, _ string) error {
+		shown = title
+		return nil
+	}})
+	if err := r.alerts.raise(t.Context(), alert.Rule{ID: 1}, "b", time.Now(), "It is off."); err != nil {
+		t.Fatal(err)
+	}
+	if shown != "Heater (b)" {
+		t.Errorf("shown as %q, want Heater (b)", shown)
+	}
+}
+
 func TestAlertsAboutMissingPlugs(t *testing.T) {
 	db, _ := openDB(t)
 	ctx := t.Context()

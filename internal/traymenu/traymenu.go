@@ -9,6 +9,7 @@ import (
 
 	"github.com/kpfaulkner/tapo/internal/appicon"
 	"github.com/kpfaulkner/tapo/internal/monitor"
+	"github.com/kpfaulkner/tapo/internal/store"
 )
 
 const maxPlugs = 10
@@ -65,6 +66,17 @@ func Make(plugs []monitor.Status, problem string, unseen int) Menu {
 		m.addLine(problem) // last, as it can be too long to fit
 	}
 
+	devices := make([]store.Device, len(plugs))
+	for i, s := range plugs {
+		devices[i] = store.Device{MAC: s.Info.MAC, Name: s.Info.Name}
+	}
+	// name tells plugs with the same name apart, once their MAC address is known.
+	name := func(s monitor.Status) string {
+		if s.Info.Name == "" || s.Info.MAC == "" {
+			return cmp.Or(s.Info.Name, s.Addr)
+		}
+		return store.PlugName(devices, s.Info.MAC)
+	}
 	sorted := slices.Clone(plugs)
 	power := func(s monitor.Status) float64 {
 		if s.Err != nil {
@@ -91,8 +103,6 @@ func (m *Menu) addLine(s string) {
 	}
 	m.Tip += s
 }
-
-func name(s monitor.Status) string { return cmp.Or(s.Info.Name, s.Addr) }
 
 // formatWatts leaves out the decimal where it only distracts.
 func formatWatts(w float64) string {

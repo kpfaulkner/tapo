@@ -164,6 +164,30 @@ type Device struct {
 	MAC, Name, Model string
 }
 
+// PlugName returns the name of the plug with the given MAC address, with that
+// address if another has the same name. It is just the address if the plug has no
+// name or is not in devices.
+func PlugName(devices []Device, mac string) string {
+	name, same := "", 0
+	for _, d := range devices {
+		if d.MAC == mac {
+			name = d.Name
+		}
+	}
+	if name == "" {
+		return mac
+	}
+	for _, d := range devices {
+		if d.Name == name {
+			same++
+		}
+	}
+	if same > 1 {
+		return fmt.Sprintf("%s (%s)", name, mac)
+	}
+	return name
+}
+
 // Minute combines the polls of one plug during one minute. Pointers are nil if
 // the plug did not report the value.
 type Minute struct {

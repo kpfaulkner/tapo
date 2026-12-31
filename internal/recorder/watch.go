@@ -133,7 +133,8 @@ func (w *Watcher) snapshot(ctx context.Context) (s Snapshot, running bool, err e
 		return s, false, err
 	}
 	s.Message = message
-	running = time.Since(seen) < staleAfter
+	// Seen in the future means that the clock was set back since.
+	running = time.Since(seen).Abs() < staleAfter
 	live, err := w.db.Live(ctx)
 	if err != nil {
 		return s, running, err

@@ -23,6 +23,7 @@ import (
 	"github.com/kpfaulkner/tapo/internal/plug"
 	"github.com/kpfaulkner/tapo/internal/recorder"
 	"github.com/kpfaulkner/tapo/internal/store"
+	"github.com/kpfaulkner/tapo/internal/tray"
 	"github.com/kpfaulkner/tapo/internal/version"
 )
 
@@ -238,6 +239,40 @@ func TestLogsWhyItCannotStart(t *testing.T) {
 	}
 	if text := readLog(t, path); !strings.Contains(text, "could not start") || !strings.Contains(text, "newer version of the app") {
 		t.Errorf("log: %s", text)
+	}
+}
+
+// The same goes for problems after the database was opened.
+func TestLogsProblemsAfterOpeningTheDatabase(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		spoil func(db *sql.DB, path string) error
+		want  string
+	}{
+		{"lock", func(_ *sql.DB, path string) error { return os.Mkdir(path+".lock", 0o700) }, "tapo.db.lock"},
+		{"icon", func(db *sql.DB, _ string) error { _, err := db.Exec("DROP TABLE icon"); return err }, "no such table: icon"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.name == "icon" && !tray.Supported {
+				t.Skip("there is no icon on this system")
+			}
+			_, path := openTestDB(t)
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = tt.spoil(db, path)
+			_ = db.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := startReal(t, path).Wait(); err == nil {
+				t.Error("it ended as if all was well")
+			}
+			if text := readLog(t, path); !strings.Contains(text, "could not start") || !strings.Contains(text, tt.want) {
+				t.Errorf("log: %s", text)
+			}
+		})
 	}
 }
 

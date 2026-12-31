@@ -9,6 +9,7 @@ import (
 	"github.com/kpfaulkner/guie/ui"
 
 	"github.com/kpfaulkner/tapo/internal/graph"
+	"github.com/kpfaulkner/tapo/internal/store"
 )
 
 // thisBill is the choice in the dropdown after the usual periods.
@@ -206,6 +207,7 @@ func (c *Costs) show(costs graph.Costs) {
 	if c.columns != usualColumns {
 		return
 	}
+	names := costNames(costs)
 	rows := make([][]string, len(costs.Plugs))
 	for i, p := range costs.Plugs {
 		cost, share := noValue, noValue
@@ -215,7 +217,7 @@ func (c *Costs) show(costs graph.Costs) {
 		if costs.Cost > 0 {
 			share = fmt.Sprintf("%.0f %%", 100*p.Cost/costs.Cost)
 		}
-		rows[i] = []string{costName(p), formatKWh(p.KWh), cost, share}
+		rows[i] = []string{names[i], formatKWh(p.KWh), cost, share}
 	}
 	c.setRows(rows)
 }
@@ -229,11 +231,17 @@ func (c *Costs) setRows(rows [][]string) {
 	}
 }
 
-func costName(p graph.PlugCost) string {
-	if p.Device.Name == "" {
-		return p.Device.MAC
+// costNames returns the name of each of the plugs, in the same order.
+func costNames(c graph.Costs) []string {
+	devices := make([]store.Device, len(c.Plugs))
+	for i, p := range c.Plugs {
+		devices[i] = p.Device
 	}
-	return p.Device.Name
+	names := make([]string, len(devices))
+	for i, d := range devices {
+		names[i] = store.PlugName(devices, d.MAC)
+	}
+	return names
 }
 
 // compare shows the change since an earlier period.
@@ -242,6 +250,7 @@ func (c *Costs) compare(now, before graph.Costs, at time.Time) {
 	for _, p := range before.Plugs {
 		earlier[p.Device.MAC] = p
 	}
+	names := costNames(now)
 	rows := make([][]string, len(now.Plugs))
 	allSure := true
 	for i, p := range now.Plugs {
@@ -264,7 +273,7 @@ func (c *Costs) compare(now, before graph.Costs, at time.Time) {
 		if !now.Priced {
 			price, cost = noValue, noValue
 		}
-		rows[i] = []string{costName(p), formatKWh(p.KWh), energy, price, cost}
+		rows[i] = []string{names[i], formatKWh(p.KWh), energy, price, cost}
 	}
 	c.setRows(rows)
 
@@ -294,13 +303,14 @@ func missingText(now, before graph.Costs, at time.Time) string {
 // partlyText names the plug with the least readings, if any use is missing.
 func partlyText(c graph.Costs, at time.Time) string {
 	var least graph.PlugCost
-	n := 0
-	for _, p := range c.Plugs {
+	name, n := "", 0
+	names := costNames(c)
+	for i, p := range c.Plugs {
 		if p.Known == 0 || c.Complete(p) {
 			continue
 		}
 		if n == 0 || p.Known < least.Known {
-			least = p
+			least, name = p, names[i]
 		}
 		n++
 	}
@@ -315,5 +325,5 @@ func partlyText(c graph.Costs, at time.Time) string {
 		others = fmt.Sprintf(" and %d other plugs", n-1)
 	}
 	return fmt.Sprintf("Only partly recorded in %s: %s (%s of %s)%s.",
-		formatSpan(c.From, c.To, at), costName(least), roughLength(least.Known), roughLength(c.To.Sub(c.From)), others)
+		formatSpan(c.From, c.To, at), name, roughLength(least.Known), roughLength(c.To.Sub(c.From)), others)
 }

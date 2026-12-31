@@ -70,21 +70,26 @@ func (t *Tray) openMenu(hwnd windows.HWND, x, y int32) {
 	}
 	add(0, itemStop, "Stop recording...")
 
-	// Without these two, the menu stays when the user clicks elsewhere.
-	_, _, _ = procSetForegroundWindow.Call(uintptr(hwnd))
-	chosen, _, _ := procTrackPopupMenuEx.Call(menu, tpmReturnCmd|tpmNoNotify|tpmRightButton|tpmBottomAlign,
-		uintptr(x), uintptr(y), uintptr(hwnd), 0)
-	_, _, _ = procPostMessage.Call(uintptr(hwnd), wmNull, 0, 0)
+	chosen := t.choose(hwnd, menu, x, y)
 	_, _, _ = procDestroyMenu.Call(menu)
 
 	switch chosen {
 	case itemOpen:
 		t.actions.Open()
 	case itemStop:
-		if ask(t.name, "Stop recording?\n\n"+t.actions.StopNote()) {
+		if t.ask(t.name, "Stop recording?\n\n"+t.actions.StopNote()) {
 			t.actions.Stop()
 		}
 	}
+}
+
+func choose(hwnd windows.HWND, menu uintptr, x, y int32) uintptr {
+	// Without this and the message, the menu stays when the user clicks elsewhere.
+	_, _, _ = procSetForegroundWindow.Call(uintptr(hwnd))
+	chosen, _, _ := procTrackPopupMenuEx.Call(menu, tpmReturnCmd|tpmNoNotify|tpmRightButton|tpmBottomAlign,
+		uintptr(x), uintptr(y), uintptr(hwnd), 0)
+	_, _, _ = procPostMessage.Call(uintptr(hwnd), wmNull, 0, 0)
+	return chosen
 }
 
 // menuText returns s as it must be written to show in a menu. An & would
