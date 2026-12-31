@@ -39,6 +39,23 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - id: lint
+        run: echo "version=$(make -s lint-version)" >> "$GITHUB_OUTPUT"
+      # Only downloads it, which is quicker than building it.
+      - uses: golangci/golangci-lint-action@v10
+        with:
+          version: ${{ steps.lint.outputs.version }}
+          install-only: true
+      - run: make lint LINTER=golangci-lint
+
   # The Windows programs need no cgo, so they are built on Linux, which is cheaper.
   # It also has the C compiler that the race detector needs.
   build-windows:
@@ -69,7 +86,7 @@ jobs:
           retention-days: 7
 
   build-macos:
-    needs: [test-windows, build-windows]
+    needs: [lint, test-windows, build-windows]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: macos-26 # Apple Silicon
     timeout-minutes: 20

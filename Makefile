@@ -31,6 +31,11 @@ SET_VERSION := $(if $(VERSION),-X github.com/kpfaulkner/tapo/internal/version.re
 
 PYTHON ?= python3
 
+# The linter has to know the version of Go in go.mod, so it is built with that, in
+# this version, instead of using one that happens to be installed.
+LINT_VERSION := v2.16.0
+LINTER ?= $(BIN_DIR)/lint-$(LINT_VERSION)/golangci-lint$(if $(filter windows,$(HOST_GOOS)),.exe)
+
 # Extra arguments for run and probe, e.g. make run ARGS="-interval 5s".
 ARGS ?=
 
@@ -42,7 +47,7 @@ $(foreach c,$(COMMANDS),CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) go build -ldflags="$
 )
 endef
 
-.PHONY: all help app package-windows package-macos race resources build build-all windows linux darwin macos $(PLATFORMS) run probe discover test vet lint fmt check clean
+.PHONY: all help app package-windows package-macos race resources build build-all windows linux darwin macos $(PLATFORMS) run probe discover test vet lint lint-version fmt check clean
 
 all: build
 
@@ -63,7 +68,7 @@ help:
 	@echo "make test           run the tests"
 	@echo "make race           run the tests with the race detector, which needs a C compiler"
 	@echo "make check          run vet and the tests"
-	@echo "make lint           run golangci-lint"
+	@echo "make lint           run golangci-lint, for every system"
 	@echo "make fmt            format the code"
 	@echo "make clean          delete $(BIN_DIR)/"
 	@echo
@@ -139,8 +144,25 @@ vet:
 
 check: vet test
 
-lint:
-	golangci-lint run ./...
+# Every system has code of its own. A linter that can't read the code reports no
+# issues, as an old one does after an update of Go, so that is checked too.
+lint: $(filter $(BIN_DIR)/%,$(LINTER))
+	@for os in windows linux darwin; do \
+		echo "lint for $$os"; \
+		out=$$(GOOS=$$os CGO_ENABLED=0 $(LINTER) run ./... 2>&1); status=$$?; \
+		echo "$$out"; \
+		case "$$out" in *"typechecking error"*) \
+			echo "The linter can't read the code. Does LINT_VERSION support this version of Go?"; exit 1;; \
+		esac; \
+		[ $$status = 0 ] || exit $$status; \
+	done
+
+$(BIN_DIR)/lint-$(LINT_VERSION)/%:
+	GOBIN="$(CURDIR)/$(@D)" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(LINT_VERSION)
+
+# For GitHub Actions, which downloads it instead.
+lint-version:
+	@echo $(LINT_VERSION)
 
 fmt:
 	gofmt -w cmd internal

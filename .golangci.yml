@@ -1,0 +1,35 @@
+# For golangci-lint, see `make lint`. These are its usual linters, less what does
+# not suit this program.
+version: "2"
+
+linters:
+  settings:
+    errcheck:
+      exclude-functions:
+        # There is nothing to do about output that can't be printed.
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    staticcheck:
+      checks:
+        - all
+        # Off by default too: names, and the form of comments.
+        - -ST1000
+        - -ST1003
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+        # Many errors are shown to the user as they are, so they are sentences.
+        - -ST1005
+        # Whether !(a && b) or !a || !b is clearer depends on what it says.
+        - -QF1001
+
+formatters:
+  enable:
+    - gofmt
+
+issues:
+  # Show everything, and not only the first few of a kind.
+  max-issues-per-linter: 0
+  max-same-issues: 0

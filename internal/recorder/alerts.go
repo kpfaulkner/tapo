@@ -97,7 +97,9 @@ func (a *alerts) checkPower(ctx context.Context, now time.Time, rules []alert.Ru
 		c := a.checkers[rule.ID]
 		if c == nil {
 			// The history has everything up to now, also what is in minutes.
-			e, pending, err := alert.Event{}, false, error(nil)
+			var e alert.Event
+			var pending bool
+			var err error
 			if c, e, pending, err = a.resume(ctx, now, rule); err != nil {
 				errs = append(errs, err)
 				continue
@@ -164,7 +166,9 @@ func (a *alerts) checkReach(ctx context.Context, now time.Time, rules []alert.Ru
 			return err
 		}
 		for _, d := range devices {
-			answers[d.MAC] = answers[d.MAC]
+			if _, polled := answers[d.MAC]; !polled {
+				answers[d.MAC] = false
+			}
 		}
 	}
 

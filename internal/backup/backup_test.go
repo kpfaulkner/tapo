@@ -92,7 +92,7 @@ func TestBackUpAndRestore(t *testing.T) {
 		t.Errorf("preparing changed the history to %d readings", n)
 	}
 	_ = o.Close()
-	old, undo, err := Replace(other, now)
+	_, undo, err := Replace(other, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,8 @@ func TestBackUpAndRestore(t *testing.T) {
 	if _, err := Prepare(t.Context(), from, other); err != nil {
 		t.Fatal(err)
 	}
-	if old, _, err = Replace(other, now); err != nil {
+	old, _, err := Replace(other, now)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if info, err := Prepare(t.Context(), old, other); err != nil || info.Readings != 5 {

@@ -995,6 +995,7 @@ The log only records changes, such as a plug going missing and coming back. It w
 | `make run ARGS="-sim"` | Runs the app, here with simulated plugs |
 | `make test`, `make check` | The tests, and those with `go vet` |
 | `make race` | The tests with the race detector. Needs a C compiler |
+| `make lint` | golangci-lint, for the code of every system. The first time, it builds the version that is set in the Makefile |
 | `make app` | The macOS app bundle, on a Mac only |
 | `make package-windows`, `make package-macos` | The zip files to download |
 | `make resources` | Renews the icon inside `tapo.exe` after a change |
@@ -1019,6 +1020,7 @@ The tests need no plugs and no login. The main techniques:
 | Job | When | What |
 |---|---|---|
 | `test-windows` | Push to `main`, or a tag | Vet and tests on Windows |
+| `lint` | The same | `make lint` |
 | `build-windows` | The same | Builds the Windows zip on Linux, and runs the race detector |
 | `build-macos` | Tags only | Tests and builds the macOS app |
 | `release` | Tags only | Makes the release with both zips |

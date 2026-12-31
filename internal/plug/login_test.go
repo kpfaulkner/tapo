@@ -83,7 +83,7 @@ func TestWrongPasswordWithKLAP(t *testing.T) {
 			local, _ := io.ReadAll(r.Body)
 			remote := []byte("0123456789abcdef")
 			proof := sha256.Sum256(append(append(local, remote...), user[:]...))
-			w.Write(append(remote, proof[:]...))
+			_, _ = w.Write(append(remote, proof[:]...))
 		case r.URL.Path == "/app/handshake2" && !broken:
 		default:
 			http.Error(w, "no", http.StatusForbidden)
