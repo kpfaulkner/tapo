@@ -4,15 +4,50 @@ A desktop app that records the energy use of TP-Link Tapo smart plugs, and shows
 
 This is an unofficial project. It is not affiliated with, or endorsed by, TP-Link.
 
-<!-- TODO: add a screenshot, for example of the Graphs tab:
-![The Graphs tab](docs/screenshot.png)
--->
+## A quick look
+
+### What is using power, and when
+
+![The Graphs tab with the last 24 hours: a line for the power of each plug, and bars for the energy used in each hour](docs/tapo1.png)
+
+The Graphs tab, here with the last 24 hours. Each plug has its own colour.
+
+- **The figures at the top** are for all plugs together: the average power, the energy used and what it cost in this period, and the power right now.
+- **The lines** show the power of each plug. The blue one, "floater", stands out: it drew about 1,000 W from 01:00 to 06:00, and again in the evening from 19:00.
+- **Dashed lines** are from times when the app wasn't recording. It got them from the plugs' own memory afterwards.
+- **The bars** show the energy used in each hour, divided by plug. The taller the bar, the more was used.
+
+The menus above choose the period, the plugs, and an earlier period to compare with. Drag across a graph to zoom in, and click a line to add a note about what was happening.
+
+### Entering your prices
+
+<img src="docs/tapo2.png" alt="The Prices screen, with prices for different times on weekdays and at weekends" width="500">
+
+To work out costs, the app needs the prices from your electricity bill. Choose Prices on the Costs tab to enter them. In this example:
+
+- **Weekdays have a peak price:** $0.591 per kWh from 14:00 to 20:00, more than twice the price at other times.
+- **Weekends have their own prices,** without that peak.
+- **The prices apply from a date.** When they change, "New prices from..." adds the new ones, and earlier use keeps its old price.
+
+If your price is always the same, one line is enough. You can also enter a daily supply charge, and "Add a season" is for prices that depend on the time of year.
+
+### What it costs
+
+![The Graphs tab with the total cost so far of each plug over the last 24 hours](docs/tapo3.png)
+
+The same 24 hours, with "Total cost so far ($)" chosen above the lines. Each line adds up what a plug has cost since the start of the period, so where it ends is the total for that plug.
+
+- **A steep line** means that the plug is costing a lot at that moment. A flat one costs next to nothing.
+- **"floater" cost the most,** about $2.75 of the $7.50 in total, although it was only on for part of the day.
+- **The price matters too.** Most lines get steeper at 14:00, when the peak price starts, and less steep at 20:00, when it ends.
+
+The Costs tab has the totals for each plug in a table. Choose "This bill" there for an estimate of your current bill.
 
 ## What it does
 
 - **Live readings:** the power now, and the energy used today and this month, for each plug and in total.
 - **Graphs:** power, energy and cost from the last hour up to the last 30 days, or any part of the history that you zoom in on. You can compare with an earlier period, and add notes to mark what was happening.
-- **Costs:** prices can depend on the time of day, weekends, the season and the date. There is an estimate of your next bill, including the daily supply charge. It only covers what is plugged into your Tapo plugs.
+- **Costs:** prices can depend on the time of day, weekends, the season and the date. There is an estimate of your current bill, including the daily supply charge. It only covers what is plugged into your Tapo plugs.
 - **Alerts:** for example when the fridge has used almost nothing for 3 hours, the washing machine has finished, or a plug can't be reached.
 - **Background recording:** it can go on recording while the window is closed, and start when you sign in.
 - **Filling gaps:** if nothing was recording for a while, it asks the plugs for the hours that they remember, up to about 8 days back.
